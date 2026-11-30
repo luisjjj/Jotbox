@@ -210,7 +210,7 @@ export function presignAudio(objectKey, expiresSeconds = 600, { method = "GET", 
   const date = scopeDate(stamp);
   const expires = Math.max(60, Math.min(Math.round(expiresSeconds), 3600));
   const host = new URL(config.endpoint).host;
-  const signedHeaders = verb === "PUT" && contentType ? "host;content-type" : "host";
+  const signedHeaders = verb === "PUT" && contentType ? "content-type;host" : "host";
   const params = {
     "X-Amz-Algorithm": "AWS4-HMAC-SHA256",
     "X-Amz-Credential": `${config.accessKeyId}/${date}/${config.region}/s3/aws4_request`,
@@ -220,7 +220,7 @@ export function presignAudio(objectKey, expiresSeconds = 600, { method = "GET", 
   };
   const canonicalQuery = encodeQuery(params);
   const canonicalHeaders =
-    verb === "PUT" && contentType ? `host:${host}\ncontent-type:${contentType}\n` : `host:${host}\n`;
+    verb === "PUT" && contentType ? `content-type:${contentType}\nhost:${host}\n` : `host:${host}\n`;
   const canonicalRequest = [
     verb,
     canonicalUri(config, objectKey),

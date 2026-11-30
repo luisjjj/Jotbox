@@ -629,6 +629,32 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   return data as T;
 }
 
+const UPLOAD_ATTEMPTS = 3;
+const UPLOAD_TIMEOUT_MS = 180_000;
+// Vercel rejects bodies over 4.5 MB before the function runs, so only small
+// recordings can use the proxy fallback.
+const PROXY_UPLOAD_LIMIT = 3_500_000;
+
+function wait(ms: number) {
+  return new Promise<void>((resolve) => globalThis.setTimeout(resolve, ms));
+}
+
+// Retries idempotent calls through a dropped connection or a 5xx. A refusal
+// the server meant (4xx) is passed straight back.
+async function retrying<T>(run: () => Promise<T>, attempts = 3): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      return await run();
+    } catch (error) {
+      lastError = error;
+      if (error instanceof ApiError && error.status > 0 && error.status < 500) throw error;
+      if (attempt < attempts) await wait(500 * attempt * attempt);
+    }
+  }
+  throw lastError;
+}
+
 async function upload<T>(
   path: string,
   blob: Blob,
@@ -645,6 +671,7 @@ async function upload<T>(
         ...(options.headers ?? {}),
       },
       body: blob,
+      signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS),
     });
   } catch {
     throw new ApiError("Could not reach JotBox. Check your connection.", 0);
@@ -659,6 +686,36 @@ async function upload<T>(
     throw new ApiError(message, response.status);
   }
   return data as T;
+}
+
+async function putToStorage(url: string, blob: Blob, contentType: string) {
+  let lastError: Error | null = null;
+  for (let attempt = 1; attempt <= UPLOAD_ATTEMPTS; attempt += 1) {
+    try {
+      const put = await fetch(url, {
+        method: "PUT",
+        headers: { "Content-Type": contentType },
+        body: blob,
+        signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS),
+      });
+      if (put.ok) return;
+      // A refused signature or permission will not improve on a retry.
+      if (put.status === 401 || put.status === 403) {
+        throw new ApiError("The recording could not be uploaded.", put.status);
+      }
+      lastError = new ApiError("The recording could not be uploaded.", put.status);
+    } catch (error) {
+      if (error instanceof ApiError && (error.status === 401 || error.status === 403)) throw error;
+      lastError = error instanceof Error ? error : new Error("Upload failed.");
+    }
+    if (attempt < UPLOAD_ATTEMPTS) await wait(400 * attempt * attempt);
+  }
+  throw new ApiError(
+    lastError?.message === "The recording could not be uploaded."
+      ? lastError.message
+      : "The recording could not be uploaded. Check your connection and try again.",
+    0,
+  );
 }
 
 export const api = {
@@ -721,27 +778,29 @@ export const api = {
     }),
   uploadCaptureAudio: async (id: string, blob: Blob): Promise<StoredAudio> => {
     const contentType = (blob.type || "audio/webm").split(";")[0].trim();
-    // Large recordings cannot pass through a serverless body. Try a signed PUT
-    // straight to storage first, then fall back to the proxy when the bucket
-    // has no upload rule for this origin.
+    // Large recordings cannot pass through a serverless body, so the browser
+    // uploads straight to storage with a signed PUT and retries a dropped
+    // transfer. Small recordings can still fall back to the proxy.
     try {
-      const signed = await request<{ key: string; url: string; expiresAt: number }>(
-        `/api/captures?action=audio-upload&id=${encodeURIComponent(id)}&contentType=${encodeURIComponent(contentType)}`,
+      const signed = await retrying(() =>
+        request<{ key: string; url: string; expiresAt: number }>(
+          `/api/captures?action=audio-upload&id=${encodeURIComponent(id)}&contentType=${encodeURIComponent(contentType)}`,
+        ),
       );
-      const put = await fetch(signed.url, {
-        method: "PUT",
-        headers: { "Content-Type": contentType },
-        body: blob,
-      });
-      if (put.ok) {
-        return await request<StoredAudio>("/api/captures?action=audio-register", {
+      await putToStorage(signed.url, blob, contentType);
+      // The object is already in storage, so only the record can fail here.
+      return await retrying(() =>
+        request<StoredAudio>("/api/captures?action=audio-register", {
           method: "POST",
           body: JSON.stringify({ id, key: signed.key, contentType }),
-        });
+        }),
+      );
+    } catch (error) {
+      if (blob.size > PROXY_UPLOAD_LIMIT) {
+        throw error instanceof ApiError
+          ? error
+          : new ApiError("The recording could not be uploaded. Check your connection and try again.", 0);
       }
-      console.warn("[jotbox] direct audio upload was refused", put.status);
-    } catch {
-      // The proxy upload below reports the failure in the usual way.
     }
     return upload<StoredAudio>(`/api/captures?action=audio&id=${encodeURIComponent(id)}`, blob, "The audio could not be uploaded.");
   },

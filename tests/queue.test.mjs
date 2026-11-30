@@ -151,7 +151,9 @@ test("presigned uploads sign the PUT verb and its content type", () => {
     const get = presignAudio("audio/u/c.webm", 900);
     const put = presignAudio("audio/u/c.webm", 900, { method: "PUT", contentType: "audio/webm" });
     assert.match(get.url, /X-Amz-SignedHeaders=host&/);
-    assert.match(put.url, /X-Amz-SignedHeaders=host%3Bcontent-type&/);
+    // Signed headers must be alphabetically ordered or R2 rejects the upload
+    // with SignatureDoesNotMatch.
+    assert.match(put.url, /X-Amz-SignedHeaders=content-type%3Bhost&/);
     assert.match(put.url, /X-Amz-Expires=900/);
     assert.notEqual(put.url, get.url);
   } finally {

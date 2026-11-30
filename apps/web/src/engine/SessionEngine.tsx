@@ -24,13 +24,12 @@ import { transcribeChunk } from "@/lib/liveTranscribe";
 import { stripLiveProfanity } from "@/lib/profanity";
 import {
   focusContext,
-  getFocusMode,
   getPickupMode,
-  getSessionLanguage,
   isNoiseLine,
   isOffTopic,
   pickupConstraints,
 } from "@/lib/listening";
+import { runServerJob } from "@/lib/serverJob";
 import { useSessions } from "@/lib/store";
 import { useTheme } from "@/lib/theme";
 import { ensureUsage, refreshUsage, useUsage } from "@/lib/usageStore";
@@ -40,24 +39,6 @@ import posthog, { posthogEnabled } from "@/lib/posthog";
 import type { CaptureSource, LiveInsights, Participant, Session, SessionKind, TranscriptLine } from "@/lib/types";
 
 type EngineStatus = "idle" | "recording" | "paused" | "processing";
-
-type JobOutcome =
-  | { state: "done"; title: string; lines: TranscriptLine[]; notes: NonNullable<Session["notes"]> }
-  | { state: "failed"; message: string }
-  | { state: "pending" }
-  | { state: "unavailable" };
-
-interface JobProgress {
-  title: string;
-  lines: TranscriptLine[];
-}
-
-const JOB_POLL_MS = 700;
-const JOB_POLL_SLOW_MS = 2500;
-const JOB_POLL_SLOW_AFTER_MS = 2 * 60_000;
-// Long recordings can take a while to transcribe. Past this point the session
-// page takes over the polling, so the wait never dies with the capture screen.
-const JOB_POLL_MAX_MS = 25 * 60_000;
 
 interface SpeechAlternative {
   transcript: string;
@@ -858,94 +839,6 @@ export function EngineProvider({ children }: { children: ReactNode }) {
       recorderRef.current = null;
     });
   };
-
-  /**
-   * Hands the audio to the server job queue. Returns "unavailable" when the
-   * server cannot take it, so the caller can fall back to the inline path.
-   * "pending" means the job is still running after a long wait; the session
-   * keeps its job id so the session page can finish the wait on its own.
-   */
-  const runServerJob = useCallback(
-    async ({
-      session,
-      blob,
-      titleIsDefault,
-      onProgress,
-    }: {
-      session: Session;
-      blob: Blob;
-      titleIsDefault: boolean;
-      onProgress?: (progress: JobProgress) => void;
-    }): Promise<JobOutcome> => {
-      try {
-        await api.saveCapture(session);
-        const stored = await api.uploadCaptureAudio(session.id, blob);
-        let job = (
-          await api.startTranscribeJob({
-            id: session.id,
-            title: session.title,
-            kind: session.kind,
-            scratch: session.scratch,
-            participants: (session.participants ?? []).map((person) => person.name),
-            context: {
-              title: session.title,
-              kind: session.kind,
-              names: (session.participants ?? []).map((person) => person.name),
-              focus: getFocusMode(),
-              language: getSessionLanguage(),
-            },
-            contentType: blob.type || "audio/webm",
-            audioKey: stored.key,
-            titleIsDefault,
-          })
-        ).job;
-        // Keep the job on the session. A reload, or a wait longer than this
-        // screen, can then pick it up without transcribing the audio twice.
-        useSessions.getState().patch(session.id, { jobId: job.id });
-        const startedAt = Date.now();
-        const deadline = startedAt + JOB_POLL_MAX_MS;
-        let delay = 250;
-        let publishedAt = 0;
-        while (job.status === "queued" || job.status === "running") {
-          if (Date.now() > deadline) return { state: "pending" };
-          await new Promise<void>((resolve) => window.setTimeout(resolve, delay));
-          job = await api.getTranscribeJob(job.id);
-          // The server publishes the words before it starts writing notes.
-          // Show them right away instead of waiting for the summary.
-          if (job.result?.lines.length && job.updatedAt !== publishedAt) {
-            publishedAt = job.updatedAt;
-            onProgress?.({
-              title: job.result.title || session.title,
-              lines: job.result.lines,
-            });
-          }
-          delay = Date.now() - startedAt > JOB_POLL_SLOW_AFTER_MS ? JOB_POLL_SLOW_MS : JOB_POLL_MS;
-        }
-        if (job.status === "done" && job.result?.notes) {
-          return {
-            state: "done",
-            title: job.result.title || session.title,
-            lines: job.result.lines,
-            notes: job.result.notes,
-          };
-        }
-        if (job.status === "done") {
-          return { state: "failed", message: "The notes came back empty. Try again from the session page." };
-        }
-        if (job.status === "failed") {
-          return { state: "failed", message: job.error || "The notes could not be written." };
-        }
-        return { state: "pending" };
-      } catch (error) {
-        // A plan limit is final: do not spend a provider call on the fallback.
-        if (error instanceof ApiError && error.status === 402) {
-          return { state: "failed", message: error.message };
-        }
-        return { state: "unavailable" };
-      }
-    },
-    [],
-  );
 
   const stop = useCallback(async () => {
     if (statusRef.current !== "recording" && statusRef.current !== "paused") return;
