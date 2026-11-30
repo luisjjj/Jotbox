@@ -52,6 +52,7 @@ import { TranscriptView } from "@/components/TranscriptView";
 import { deleteAudio, loadAudio } from "@/lib/audioStore";
 import { api, type JiraHandoffLink, type ReportLanguage, type TranslatedReport } from "@/lib/api";
 import { buildNotes, studioAvailable } from "@/lib/buildNotes";
+import { runServerJob } from "@/lib/serverJob";
 import { actionsChecklist, copyNotes, downloadMarkdown, printSession } from "@/lib/exportNotes";
 import type { FollowUpChannel } from "@/lib/followUp";
 import { downloadSessionPdf } from "@/lib/pdf";
@@ -608,6 +609,43 @@ export default function SessionPage() {
     if (next !== session.title) patch(session.id, { title: next });
   };
 
+  // A saved recording goes back through the server job so a long file never
+  // has to fit through a serverless request body. Returns false only when the
+  // job could not start, which lets a small file fall back to the local path.
+  const transcribeSaved = async (blob: Blob) => {
+    patch(session.id, { status: "processing", error: undefined });
+    const outcome = await runServerJob({
+      session: { ...session, status: "processing", error: undefined },
+      blob,
+      titleIsDefault: isDefaultTitle(session.title, session.kind),
+      onProgress: (progress) => patch(session.id, { transcript: progress.lines }),
+    });
+    if (outcome.state === "done") {
+      patch(session.id, {
+        title: outcome.title,
+        transcript: outcome.lines,
+        notes: outcome.notes,
+        status: "ready",
+        error: undefined,
+      });
+      setTranslation(null);
+      void refreshUsage();
+      toast.success("Words and notes are ready");
+      return true;
+    }
+    if (outcome.state === "failed") {
+      patch(session.id, { status: "failed", error: outcome.message });
+      toast.error(outcome.message);
+      return true;
+    }
+    if (outcome.state === "pending") {
+      // The poller on this page finishes the job even after a reload.
+      toast.success("Still reading the recording. This page will finish on its own.");
+      return true;
+    }
+    return false;
+  };
+
   const regenerate = async (lines?: TranscriptLine[], scratch?: string) => {
     const useLines = lines ?? session.transcript;
     const useScratch = scratch ?? session.scratch;
@@ -631,6 +669,7 @@ export default function SessionPage() {
         toast.error("Automatic words are off. Add or paste the spoken words instead.");
         return false;
       }
+      if (audio && (await transcribeSaved(audio))) return true;
       const result = await buildNotes({
         kind: session.kind,
         title: session.title,
@@ -711,6 +750,7 @@ export default function SessionPage() {
         await regenerate();
         return;
       }
+      if (await transcribeSaved(blob)) return;
       const result = await buildNotes({
         kind: session.kind,
         title: session.title,
