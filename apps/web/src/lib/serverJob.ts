@@ -1,4 +1,4 @@
-import { ApiError, api } from "./api";
+import { ApiError, api, retrying } from "./api";
 import { getFocusMode, getSessionLanguage } from "./listening";
 import { useSessions } from "./store";
 import type { Session, TranscriptLine } from "./types";
@@ -52,10 +52,13 @@ export async function runServerJob({
   onProgress?: (progress: JobProgress) => void;
 }): Promise<JobOutcome> {
   try {
-    await api.saveCapture(session);
+    // Saving and starting are idempotent on the server, so a dropped request
+    // can be repeated without spending a second transcription.
+    await retrying(() => api.saveCapture(session));
     const stored = await api.uploadCaptureAudio(session.id, blob);
     let job = (
-      await api.startTranscribeJob({
+      await retrying(() =>
+        api.startTranscribeJob({
         id: session.id,
         title: session.title,
         kind: session.kind,
@@ -71,7 +74,8 @@ export async function runServerJob({
         contentType: blob.type || "audio/webm",
         audioKey: stored.key,
         titleIsDefault,
-      })
+      }),
+      )
     ).job;
     // Keep the job on the session. A reload, or a wait longer than this
     // screen, can then pick it up without transcribing the audio twice.
