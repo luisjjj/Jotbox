@@ -112,7 +112,9 @@ async function transcribe(
       },
       body: blob,
     },
-    180_000,
+    // Only a small recording reaches this path, and a read that has not
+    // answered in two minutes will not make the wait feel better.
+    120_000,
   );
   if (!response.ok) {
     let message = "JotBox could not read that recording.";

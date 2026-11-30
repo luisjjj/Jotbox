@@ -634,6 +634,18 @@ const UPLOAD_TIMEOUT_MS = 180_000;
 // Vercel rejects bodies over 4.5 MB before the function runs, so only small
 // recordings can use the proxy fallback.
 const PROXY_UPLOAD_LIMIT = 3_500_000;
+// A stalled fetch can sit for minutes before the browser gives up, which is
+// what made a one minute recording feel like three. Sign, register and job
+// calls answer quickly, so they get their own short leash.
+const SIGN_TIMEOUT_MS = 20_000;
+const SAVE_TIMEOUT_MS = 30_000;
+const JOB_TIMEOUT_MS = 20_000;
+
+// A long recording sent from a slow phone link needs more time than a short
+// one. Budget a floor of 40 KB/s plus a minute, and cap at 20 minutes.
+function storageTimeout(size: number) {
+  return Math.min(20 * 60_000, Math.max(120_000, Math.round((size / 40_000) * 1000) + 60_000));
+}
 
 function wait(ms: number) {
   return new Promise<void>((resolve) => globalThis.setTimeout(resolve, ms));
@@ -641,7 +653,7 @@ function wait(ms: number) {
 
 // Retries idempotent calls through a dropped connection or a 5xx. A refusal
 // the server meant (4xx) is passed straight back.
-async function retrying<T>(run: () => Promise<T>, attempts = 3): Promise<T> {
+export async function retrying<T>(run: () => Promise<T>, attempts = 3): Promise<T> {
   let lastError: unknown;
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     try {
@@ -690,13 +702,14 @@ async function upload<T>(
 
 async function putToStorage(url: string, blob: Blob, contentType: string) {
   let lastError: Error | null = null;
+  const timeout = storageTimeout(blob.size);
   for (let attempt = 1; attempt <= UPLOAD_ATTEMPTS; attempt += 1) {
     try {
       const put = await fetch(url, {
         method: "PUT",
         headers: { "Content-Type": contentType },
         body: blob,
-        signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS),
+        signal: AbortSignal.timeout(timeout),
       });
       if (put.ok) return;
       // A refused signature or permission will not improve on a retry.
@@ -763,36 +776,54 @@ export const api = {
     request<{ id: string }>("/api/captures", {
       method: "POST",
       body: JSON.stringify({ session }),
+      signal: AbortSignal.timeout(SAVE_TIMEOUT_MS),
     }),
   deleteCapture: (id: string) =>
-    request<void>(`/api/captures?id=${encodeURIComponent(id)}`, { method: "DELETE" }),
+    request<void>(`/api/captures?id=${encodeURIComponent(id)}`, {
+      method: "DELETE",
+      signal: AbortSignal.timeout(SIGN_TIMEOUT_MS),
+    }),
   reserveQuota: (id: string, seconds: number) =>
     request<QuotaReservation>("/api/captures?action=reserve", {
       method: "POST",
       body: JSON.stringify({ id, seconds }),
+      signal: AbortSignal.timeout(SIGN_TIMEOUT_MS),
     }),
   releaseQuota: (id: string) =>
     request<{ released: boolean }>("/api/captures?action=release", {
       method: "POST",
       body: JSON.stringify({ id }),
+      signal: AbortSignal.timeout(SIGN_TIMEOUT_MS),
     }),
   uploadCaptureAudio: async (id: string, blob: Blob): Promise<StoredAudio> => {
     const contentType = (blob.type || "audio/webm").split(";")[0].trim();
     // Large recordings cannot pass through a serverless body, so the browser
     // uploads straight to storage with a signed PUT and retries a dropped
     // transfer. Small recordings can still fall back to the proxy.
-    try {
-      const signed = await retrying(() =>
+    const sign = () =>
+      retrying(() =>
         request<{ key: string; url: string; expiresAt: number }>(
           `/api/captures?action=audio-upload&id=${encodeURIComponent(id)}&contentType=${encodeURIComponent(contentType)}`,
+          { signal: AbortSignal.timeout(SIGN_TIMEOUT_MS) },
         ),
       );
-      await putToStorage(signed.url, blob, contentType);
+    try {
+      let signed = await sign();
+      try {
+        await putToStorage(signed.url, blob, contentType);
+      } catch (error) {
+        // A signed link can go stale while a long upload waits on a weak
+        // link. One fresh signature keeps the recording from failing.
+        if (!(error instanceof ApiError && error.status === 403)) throw error;
+        signed = await sign();
+        await putToStorage(signed.url, blob, contentType);
+      }
       // The object is already in storage, so only the record can fail here.
       return await retrying(() =>
         request<StoredAudio>("/api/captures?action=audio-register", {
           method: "POST",
           body: JSON.stringify({ id, key: signed.key, contentType }),
+          signal: AbortSignal.timeout(SIGN_TIMEOUT_MS),
         }),
       );
     } catch (error) {
@@ -814,11 +845,13 @@ export const api = {
     request<{ job: TranscribeJob }>("/api/transcribe?action=job", {
       method: "POST",
       body: JSON.stringify(input),
+      signal: AbortSignal.timeout(SIGN_TIMEOUT_MS),
     }),
   getTranscribeJob: async (id: string) =>
     (
       await request<{ job: TranscribeJob }>(
         `/api/transcribe?action=job&id=${encodeURIComponent(id)}`,
+        { signal: AbortSignal.timeout(JOB_TIMEOUT_MS) },
       )
     ).job,
   listOrgs: async () => (await request<{ orgs: Organisation[] }>("/api/orgs")).orgs,

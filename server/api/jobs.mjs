@@ -145,52 +145,64 @@ export async function runJob(jobId) {
     const expected = audioKeyFor(job.user_id, job.capture_id, payload.contentType);
     if (payload.audioKey !== expected) throw new Error("The audio key does not match this capture.");
 
-    // Scribe can pull the file from storage itself. Only download it when the
-    // provider needs the bytes (or when Scribe has to be skipped).
-    let sourceUrl = null;
-    try {
-      sourceUrl = presignAudio(payload.audioKey, 3600).url;
-    } catch {
-      sourceUrl = null;
+    // A job that was reclaimed after the host dropped it may already have
+    // published its words. Reuse them so the recording is never sent through
+    // the speech provider twice.
+    let lines = Array.isArray(job.result?.lines) ? job.result.lines : [];
+    let language = job.result?.language ?? null;
+    let routing = job.result?.routing ?? null;
+    if (lines.length) {
+      timings.transcribeMs = job.result?.timings?.transcribeMs ?? 0;
+    } else {
+      // Scribe can pull the file from storage itself. Only download it when the
+      // provider needs the bytes (or when Scribe has to be skipped).
+      let sourceUrl = null;
+      try {
+        sourceUrl = presignAudio(payload.audioKey, 3600).url;
+      } catch {
+        sourceUrl = null;
+      }
+      let audio = null;
+      if (!sourceUrl) {
+        audio = await getAudio(payload.audioKey);
+        timings.downloadMs = Date.now() - startedAt;
+      }
+
+      const transcribeStarted = Date.now();
+      const transcription = await transcribeAudio({
+        buffer: audio?.body ?? null,
+        contentType: audio?.contentType || payload.contentType,
+        filename: `session.${payload.audioKey.split(".").pop() || "webm"}`,
+        context: payload.context ?? null,
+        sourceUrl,
+        plan: payload.plan ?? "free",
+        glossary: Array.isArray(payload.glossary) ? payload.glossary : [],
+      });
+      timings.transcribeMs = Date.now() - transcribeStarted;
+      language = transcription.language ?? null;
+      routing = transcription.routing ?? null;
+
+      lines = linesFromWords(transcription.words, transcription.text);
+      if (!lines.length) throw new Error("JotBox could not hear enough words in that recording.");
+
+      // Publish the words before the notes pass starts. The session page can
+      // show them while the summary is still being written.
+      await query(
+        `update ai_jobs set result = $2::jsonb, updated_at = now() where id = $1`,
+        [
+          job.id,
+          JSON.stringify({
+            title: payload.title,
+            lines,
+            notes: null,
+            language,
+            routing,
+            stage: "transcript",
+            timings: { ...timings, totalMs: Date.now() - startedAt },
+          }),
+        ],
+      );
     }
-    let audio = null;
-    if (!sourceUrl) {
-      audio = await getAudio(payload.audioKey);
-      timings.downloadMs = Date.now() - startedAt;
-    }
-
-    const transcribeStarted = Date.now();
-    const transcription = await transcribeAudio({
-      buffer: audio?.body ?? null,
-      contentType: audio?.contentType || payload.contentType,
-      filename: `session.${payload.audioKey.split(".").pop() || "webm"}`,
-      context: payload.context ?? null,
-      sourceUrl,
-      plan: payload.plan ?? "free",
-      glossary: Array.isArray(payload.glossary) ? payload.glossary : [],
-    });
-    timings.transcribeMs = Date.now() - transcribeStarted;
-
-    const lines = linesFromWords(transcription.words, transcription.text);
-    if (!lines.length) throw new Error("JotBox could not hear enough words in that recording.");
-
-    // Publish the words before the notes pass starts. The session page can
-    // show them while the summary is still being written.
-    await query(
-      `update ai_jobs set result = $2::jsonb, updated_at = now() where id = $1`,
-      [
-        job.id,
-        JSON.stringify({
-          title: payload.title,
-          lines,
-          notes: null,
-          language: transcription.language ?? null,
-          routing: transcription.routing ?? null,
-          stage: "transcript",
-          timings: { ...timings, totalMs: Date.now() - startedAt },
-        }),
-      ],
-    );
 
     const notesStarted = Date.now();
     const notes = await enhanceSession({
@@ -206,8 +218,8 @@ export async function runJob(jobId) {
       title: payload.titleIsDefault && notes?.title ? notes.title : payload.title,
       lines,
       notes,
-      language: transcription.language ?? null,
-      routing: transcription.routing ?? null,
+      language,
+      routing,
       stage: "notes",
       timings: { ...timings, totalMs: Date.now() - startedAt },
     };
