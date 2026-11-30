@@ -12,6 +12,7 @@ const FOUNDERS = [
     name: "Henkyaa Japheth Terna",
     role: "Founder and CEO",
     initials: "HJ",
+    photo: "/team/henkyaa-japheth.jpg",
     focus: "Product, engineering, applied AI",
     bio: [
       "Henkyaa Japheth Terna is the founder and CEO of JotBox. He is a software developer and entrepreneur with a background in Computer Science and Engineering, and he leads the company's product direction, engineering, and applied AI work.",
@@ -23,6 +24,7 @@ const FOUNDERS = [
     name: "Osifo Emmanuel",
     role: "Co-founder and Head of Growth",
     initials: "OE",
+    photo: null,
     focus: "Growth, testing, brand",
     bio: [
       "Osifo Emmanuel is co-founder and Head of Growth at JotBox. He is an engineer, product tester, and brand builder, and he owns how JotBox reaches teams and how it feels once they are inside it.",
@@ -202,12 +204,21 @@ export default function Team() {
               <Reveal key={person.name} delay={index * 90} className="h-full">
                 <article className="card flex h-full flex-col p-5 sm:p-7">
                   <div className="flex items-start gap-4">
-                    <span
-                      className="grid h-16 w-16 flex-none place-items-center rounded-2xl bg-[#12362c] text-[20px] font-semibold tracking-[-0.02em] text-[#f5f1e4] shadow-sm"
-                      aria-hidden="true"
-                    >
-                      {person.initials}
-                    </span>
+                    {person.photo ? (
+                      <img
+                        src={person.photo}
+                        alt={`Portrait of ${person.name}`}
+                        loading="lazy"
+                        className="h-20 w-20 flex-none rounded-2xl object-cover shadow-sm ring-1 ring-line sm:h-24 sm:w-24"
+                      />
+                    ) : (
+                      <span
+                        className="grid h-20 w-20 flex-none place-items-center rounded-2xl bg-[#12362c] text-[20px] font-semibold tracking-[-0.02em] text-[#f5f1e4] shadow-sm sm:h-24 sm:w-24"
+                        aria-hidden="true"
+                      >
+                        {person.initials}
+                      </span>
+                    )}
                     <div className="min-w-0">
                       <h3 className="text-[19px] font-semibold tracking-[-0.03em] text-ink">{person.name}</h3>
                       <p className="mt-1 text-[13.5px] font-medium text-accent">{person.role}</p>
