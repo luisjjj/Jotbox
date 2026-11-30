@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import authHandler from "../api/auth-handler.mjs";
 import {
   buildGoogleAuthUrl,
   encodeOauthState,
@@ -51,6 +52,36 @@ test("only same-site paths survive as a post-sign-in destination", () => {
   assert.equal(safeNextPath("/auth?next=%2Fapp"), "/app");
   assert.equal(safeNextPath(""), "/app");
   assert.equal(safeNextPath(null), "/app");
+});
+
+test("the production auth handler keeps next in the URL for Google", async () => {
+  process.env.GOOGLE_CLIENT_ID = "client-id";
+  process.env.GOOGLE_CLIENT_SECRET = "client-secret";
+  const headers = {};
+  const req = {
+    method: "GET",
+    url: "/api/auth-handler?action=google&next=%2Faccount%3Fplan%3Dstarter",
+    headers: { host: "www.example.test", "x-forwarded-proto": "https" },
+  };
+  const res = {
+    statusCode: 200,
+    setHeader(name, value) {
+      headers[name.toLowerCase()] = value;
+    },
+    end() {},
+  };
+
+  await authHandler(req, res);
+
+  assert.equal(res.statusCode, 302);
+  const location = new URL(headers.location);
+  assert.equal(location.searchParams.get("redirect_uri"), "https://www.example.test/api/auth/google/callback");
+  const cookie = String(headers["set-cookie"]);
+  const value = cookie.slice(cookie.indexOf("=") + 1, cookie.indexOf(";"));
+  assert.deepEqual(readOauthState(value), {
+    state: location.searchParams.get("state"),
+    next: "/account?plan=starter",
+  });
 });
 
 test("the OAuth state round trips, expires, and rejects tampering", () => {
