@@ -198,6 +198,15 @@ async function googleProfile(accessToken) {
   };
 }
 
+// Decides what a Google sign-in should do with an email that already exists on
+// a JotBox account: link the Google subject to it instead of creating a
+// duplicate user. A different stored subject is a real conflict.
+export function googleEmailState(existing, sub) {
+  if (!existing) return "create";
+  if (existing.google_sub && existing.google_sub !== sub) return "conflict";
+  return "link";
+}
+
 async function userForGoogle(profile, req) {
   const columns = "id, email, name, google_sub, dashboard_role, onboarded_at, created_at";
   const bySub = await query(`select ${columns} from users where google_sub = $1 limit 1`, [profile.sub]);
@@ -206,7 +215,7 @@ async function userForGoogle(profile, req) {
   const byEmail = await query(`select ${columns} from users where lower(email) = $1 limit 1`, [profile.email]);
   if (byEmail.rows[0]) {
     const row = byEmail.rows[0];
-    if (row.google_sub && row.google_sub !== profile.sub) {
+    if (googleEmailState(row, profile.sub) === "conflict") {
       throw new HttpError(409, "This email is already linked to a different Google account.");
     }
     const linked = await query(
