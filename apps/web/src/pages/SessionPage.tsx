@@ -35,6 +35,7 @@ import { toast } from "react-hot-toast";
 import { useAuth } from "@/auth/AuthProvider";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { EmptyState } from "@/components/EmptyState";
+import { ExportDialog } from "@/components/ExportDialog";
 import { FollowUpDialog } from "@/components/FollowUpDialog";
 import { JiraHandoffDialog } from "@/components/JiraHandoffDialog";
 import { Modal } from "@/components/Modal";
@@ -55,7 +56,6 @@ import { buildNotes, studioAvailable } from "@/lib/buildNotes";
 import { runServerJob } from "@/lib/serverJob";
 import { actionsChecklist, copyNotes, downloadMarkdown, printSession } from "@/lib/exportNotes";
 import type { FollowUpChannel } from "@/lib/followUp";
-import { downloadSessionPdf } from "@/lib/pdf";
 import { formatClock, isDefaultTitle, notesLookEmpty } from "@/lib/format";
 import { OUTPUT_PRESETS } from "@/lib/presets";
 import posthog, { posthogEnabled } from "@/lib/posthog";
@@ -69,7 +69,7 @@ import { isSample } from "@/lib/seed";
 import { useSessions } from "@/lib/store";
 import { linesFromText, spokenLines } from "@/lib/transcript";
 import type { FollowUpDraft, Session, SessionNotes, TranscriptLine } from "@/lib/types";
-import { ensurePro, refreshUsage, usePlan } from "@/lib/usageStore";
+import { refreshUsage } from "@/lib/usageStore";
 import { useEngine } from "@/engine/SessionEngine";
 import { useAudioUrl } from "@/hooks/useAudio";
 
@@ -318,12 +318,11 @@ export default function SessionPage() {
   const toggleAction = useSessions((state) => state.toggleAction);
   const remove = useSessions((state) => state.remove);
   const engine = useEngine();
-  const { pro, loaded: planLoaded } = usePlan();
   const { user } = useAuth();
 
   const [title, setTitle] = useState(session?.title ?? "");
   const [copying, setCopying] = useState(false);
-  const [preparingPdf, setPreparingPdf] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
   const [rebuilding, setRebuilding] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -335,7 +334,7 @@ export default function SessionPage() {
   const [followUpChannel, setFollowUpChannel] = useState<FollowUpChannel>("whatsapp");
   const askRef = useRef<SessionAskHandle>(null);
   const [noticeOpen, setNoticeOpen] = useState(false);
-  const [pdfPaywall, setPdfPaywall] = useState(false);
+  const [exportPaywall, setExportPaywall] = useState(false);
   const [jiraOpen, setJiraOpen] = useState(false);
   const [handoffs, setHandoffs] = useState<JiraHandoffLink[]>([]);
   const [editReport, setEditReport] = useState(false);
@@ -812,23 +811,6 @@ export default function SessionPage() {
     }
   };
 
-  const savePdf = async () => {
-    const isPro = await ensurePro();
-    if (isPro === false) {
-      setPdfPaywall(true);
-      return;
-    }
-    setPreparingPdf(true);
-    try {
-      await downloadSessionPdf(session);
-      toast.success("PDF downloaded");
-    } catch {
-      toast.error("The PDF could not be made. Try printing instead.");
-    } finally {
-      setPreparingPdf(false);
-    }
-  };
-
   const handleDelete = () => {
     setConfirmDelete(false);
     if (liveHere) {
@@ -856,7 +838,6 @@ export default function SessionPage() {
     !(engine.sessionId === session.id && (engine.status === "recording" || engine.status === "paused"));
   const liveHere =
     engine.sessionId === session.id && (engine.status === "recording" || engine.status === "paused");
-  const pdfPro = pro || !planLoaded;
   const notesEmpty = notesLookEmpty(session.notes);
   const showNotes = session.notes && !notesEmpty;
 
@@ -894,12 +875,12 @@ export default function SessionPage() {
           <button
             type="button"
             className="icon-btn"
-            onClick={() => void savePdf()}
-            disabled={preparingPdf || !hasContent}
-            title={pdfPro ? "Download a branded PDF" : "Branded PDF is part of Pro"}
-            aria-label={pdfPro ? "Download a branded PDF" : "Branded PDF is part of Pro"}
+            onClick={() => setExportOpen(true)}
+            disabled={!hasContent}
+            title="Download as PDF or Word"
+            aria-label="Download as PDF or Word"
           >
-            {preparingPdf ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileDown className="h-4 w-4" />}
+            <FileDown className="h-4 w-4" />
           </button>
           <button
             type="button"
@@ -1688,11 +1669,20 @@ export default function SessionPage() {
           })
         }
       />
+      <ExportDialog
+        open={exportOpen}
+        session={session}
+        onClose={() => setExportOpen(false)}
+        onNeedPro={() => {
+          setExportOpen(false);
+          setExportPaywall(true);
+        }}
+      />
       <PaywallDialog
-        open={pdfPaywall}
-        onClose={() => setPdfPaywall(false)}
-        title="Branded PDF is part of Pro"
-        description="Copy, Markdown and print stay free. Pro adds the branded PDF you can send to a client."
+        open={exportPaywall}
+        onClose={() => setExportPaywall(false)}
+        title="PDF and Word downloads are part of Pro"
+        description="Copy, Markdown and print stay free. Pro adds PDF and Word downloads, branded or plain, with your company name."
       />
       <NoticeDialog
         open={noticeOpen}

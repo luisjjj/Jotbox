@@ -66,6 +66,35 @@ describe("SessionDocument", () => {
     writeFileSync(previewPath("branded-pdf-preview.pdf"), buffer);
   });
 
+  it("renders a plain official page with a company header", async () => {
+    const buffer = await renderToBuffer(
+      <SessionDocument
+        session={fullSession}
+        options={{ branded: false, headerTitle: "Payout review minutes", companyName: "Kudi Limited" }}
+      />,
+    );
+    const pdf = await getDocumentProxy(new Uint8Array(buffer));
+    const { text } = await extractText(pdf, { mergePages: true });
+    expect(text).toContain("Payout review minutes");
+    expect(text.toLowerCase()).toContain("kudi limited");
+    expect(text).not.toContain("MADE WITH JOTBOX");
+    writeFileSync(previewPath("plain-pdf-preview.pdf"), buffer);
+  });
+
+  it("adds an optional company name to the branded page", async () => {
+    const buffer = await renderToBuffer(
+      <SessionDocument
+        session={fullSession}
+        options={{ headerTitle: "Friday payout review", companyName: "Kudi Limited" }}
+      />,
+    );
+    const pdf = await getDocumentProxy(new Uint8Array(buffer));
+    const { text } = await extractText(pdf, { mergePages: true });
+    expect(text).toContain("Friday payout review");
+    expect(text.toLowerCase()).toContain("kudi limited");
+    expect(text).toContain("MADE WITH JOTBOX");
+  });
+
   it("renders a session without written notes", async () => {
     const buffer = await renderToBuffer(
       <SessionDocument
