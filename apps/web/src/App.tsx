@@ -26,6 +26,7 @@ import SessionPage from "@/pages/SessionPage";
 import SharedPage from "@/pages/SharedPage";
 import Settings from "@/pages/Settings";
 import Study from "@/pages/Study";
+import Team from "@/pages/Team";
 import Welcome from "@/pages/Welcome";
 import { isDesktop } from "@/lib/desktop";
 
@@ -60,6 +61,7 @@ export default function App() {
           <Route path="/forgot-password" element={<ForgotPassword />} />
           <Route path="/reset-password" element={<ResetPassword />} />
           <Route path="/enterprise/onboarding/:token" element={<EnterpriseOnboarding />} />
+          <Route path="/team" element={<Team />} />
           <Route path="/privacy" element={<PrivacyPolicy />} />
           <Route path="/terms" element={<TermsAndConditions />} />
           <Route path="/refunds" element={<RefundPolicy />} />

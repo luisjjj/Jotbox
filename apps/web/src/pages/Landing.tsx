@@ -313,6 +313,9 @@ export default function Landing() {
             <a href="#pricing" className="nav-link nav-link-hero transition-colors hover:text-[#f5f1e4]">
               Pricing
             </a>
+            <Link to="/team" className="nav-link nav-link-hero transition-colors hover:text-[#f5f1e4]">
+              Team
+            </Link>
             <a
               href={WINDOWS_DOWNLOAD}
               className="nav-link nav-link-hero flex items-center gap-1.5 transition-colors hover:text-[#f5f1e4]"
@@ -353,6 +356,7 @@ export default function Landing() {
                 { href: "#result", label: "The notes" },
                 { href: "#memory", label: "Memory" },
                 { href: "#pricing", label: "Pricing" },
+                { href: "/team", label: "Team" },
                 { href: "#privacy", label: "Privacy" },
               ].map((item) => (
                 <a
@@ -1087,6 +1091,9 @@ export default function Landing() {
             <a href="#pricing" className="tap-link transition-colors hover:text-ink">
               Pricing
             </a>
+            <Link to="/team" className="tap-link transition-colors hover:text-ink">
+              Team
+            </Link>
             <a href={WINDOWS_DOWNLOAD} className="tap-link transition-colors hover:text-ink">
               Download for Windows
             </a>

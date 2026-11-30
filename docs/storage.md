@@ -61,3 +61,9 @@ The app still writes notes from the live transcript, which is why the fallback h
 ## Retention
 
 `JOTBOX_AUDIO_RETENTION_DAYS` defaults to 30 days and `0` disables the sweep. Organisation retention windows filter what appears in memory, and the sweep deletes stored audio after the window passes. The bucket itself stays private. Playback uses short-lived presigned GETs.
+
+## Background completion
+
+Transcription and the notes pass run as an `ai_jobs` row, not inside the browser. When a reading takes longer than one function invocation, the server signs a request to itself and starts a fresh invocation with a full time budget. Recordings over four minutes also start a watchdog chain that keeps checking the job and starts a worker if the previous invocation stopped without finishing. The browser only displays progress; closing the tab no longer stops the wait. On the next visit the session page finds the job by capture id, or uploads the locally saved recording again.
+
+The signature uses `JOB_DISPATCH_SECRET`, falling back to `CRON_SECRET`. Without either secret the handoff is skipped and polling remains the fallback.

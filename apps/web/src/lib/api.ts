@@ -505,6 +505,7 @@ export interface TranscribeJobInput {
   audioKey: string;
   titleIsDefault: boolean;
   tone?: string;
+  durationSec?: number;
 }
 
 export interface MemoryAnswer {
@@ -852,6 +853,13 @@ export const api = {
     (
       await request<{ job: TranscribeJob }>(
         `/api/transcribe?action=job&id=${encodeURIComponent(id)}`,
+        { signal: AbortSignal.timeout(JOB_TIMEOUT_MS) },
+      )
+    ).job,
+  getCaptureJob: async (captureId: string) =>
+    (
+      await request<{ job: TranscribeJob | null }>(
+        `/api/transcribe?action=job&capture=${encodeURIComponent(captureId)}`,
         { signal: AbortSignal.timeout(JOB_TIMEOUT_MS) },
       )
     ).job,

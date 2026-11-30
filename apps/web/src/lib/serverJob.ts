@@ -74,6 +74,7 @@ export async function runServerJob({
         contentType: blob.type || "audio/webm",
         audioKey: stored.key,
         titleIsDefault,
+        durationSec: Math.max(0, Math.round(session.durationSec)),
       }),
       )
     ).job;

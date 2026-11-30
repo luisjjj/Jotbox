@@ -63,6 +63,17 @@ export function userAgent(req) {
   return String(req.headers["user-agent"] || "").slice(0, 300);
 }
 
+export function publicOrigin(req) {
+  const configured = process.env.JOTBOX_PUBLIC_URL?.trim().replace(/\/+$/, "");
+  if (configured) return configured;
+  const proto =
+    String(req.headers["x-forwarded-proto"] || "")
+      .split(",")[0]
+      .trim() || (req.socket?.encrypted ? "https" : "http");
+  const host = req.headers["x-forwarded-host"] || req.headers.host || "localhost:5173";
+  return `${proto}://${host}`;
+}
+
 export function parseCookies(req) {
   const header = req.headers.cookie;
   const cookies = {};

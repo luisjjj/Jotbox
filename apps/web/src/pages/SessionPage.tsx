@@ -575,6 +575,55 @@ export default function SessionPage() {
     };
   }, [resumeJobId, id, engineOwnsJob, patch]);
 
+  const autoResumeTried = useRef<string | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  // The app can close mid-upload or mid-job. On the next visit, look for the
+  // job on the server, or send the saved recording again. The wait then never
+  // turns into a session that failed only because the screen went away.
+  useEffect(() => {
+    if (!id || !session || session.status !== "processing" || engineOwnsJob) return;
+    if (session.jobId || !session.hasAudio) return;
+    if (autoResumeTried.current === id) return;
+    autoResumeTried.current = id;
+    void (async () => {
+      const remote = await api.getCaptureJob(id).catch(() => null);
+      if (!mounted.current) return;
+      if (remote) {
+        patch(id, { jobId: remote.id });
+        return;
+      }
+      const blob = await loadAudio(id).catch(() => null);
+      if (!mounted.current || !blob || !blob.size) return;
+      const outcome = await runServerJob({
+        session,
+        blob,
+        titleIsDefault: isDefaultTitle(session.title, session.kind),
+        onProgress: (progress) => patch(id, { transcript: progress.lines }),
+      });
+      if (!mounted.current) return;
+      if (outcome.state === "done") {
+        patch(id, {
+          status: "ready",
+          title: outcome.title,
+          transcript: outcome.lines,
+          notes: outcome.notes,
+          error: undefined,
+          jobId: undefined,
+        });
+        void refreshUsage();
+        return;
+      }
+      if (outcome.state === "failed") patch(id, { status: "failed", error: outcome.message });
+    })();
+  }, [id, session, engineOwnsJob, patch]);
+
   const meta = useMemo(() => {
     if (!session) return null;
     return {

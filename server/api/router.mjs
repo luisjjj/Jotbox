@@ -11,6 +11,7 @@ import {
 import { handleCaptures } from "./captures.mjs";
 import { handleOrgs } from "./orgs.mjs";
 import { handleAssist, handleEnhance, handleLiveTranscribe, handleTranscribe } from "./ai.mjs";
+import { handleTranscribeJob } from "./jobs.mjs";
 import { handleBilling } from "./billing.mjs";
 import { handleShare } from "./share.mjs";
 import { handleDownloadWindows } from "./download.mjs";
@@ -77,8 +78,12 @@ export async function handleCoreApi(req, res) {
     return true;
   }
   if (pathname === "/api/transcribe") {
-    const live = new URL(req.url || "/", "http://localhost").searchParams.get("live") === "1";
-    await (live ? handleLiveTranscribe(req, res) : handleTranscribe(req, res));
+    const search = new URL(req.url || "/", "http://localhost").searchParams;
+    if (search.get("action") === "job") {
+      await handleTranscribeJob(req, res);
+      return true;
+    }
+    await (search.get("live") === "1" ? handleLiveTranscribe(req, res) : handleTranscribe(req, res));
     return true;
   }
   if (pathname === "/api/enhance") {
