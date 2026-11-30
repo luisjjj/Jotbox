@@ -1,5 +1,6 @@
 import { Document, Page, StyleSheet, Text, View } from "@react-pdf/renderer";
 import { format } from "date-fns";
+import { resolveDocumentOptions, type DocumentOptions } from "@/lib/exportDocument";
 import { formatClock } from "@/lib/format";
 import { OUTPUT_PRESETS } from "@/lib/presets";
 import { spokenLines } from "@/lib/transcript";
@@ -53,6 +54,29 @@ const styles = StyleSheet.create({
   meta: { color: color.accentSoft, fontSize: 9 },
   metaDot: { width: 3, height: 3, borderRadius: 1.5, backgroundColor: "#7fa08f", marginHorizontal: 8 },
   heroRule: { width: 44, height: 2, backgroundColor: "#c9a96c", marginTop: 20 },
+  company: {
+    color: color.accentSoft,
+    fontFamily: "Helvetica-Bold",
+    fontSize: 8,
+    letterSpacing: 1.8,
+    textTransform: "uppercase",
+    marginTop: 22,
+  },
+  titleWithCompany: { marginTop: 6 },
+  plainHeader: { paddingHorizontal: 44, paddingTop: 40 },
+  plainCompany: {
+    fontFamily: "Helvetica-Bold",
+    fontSize: 8.5,
+    letterSpacing: 2,
+    textTransform: "uppercase",
+    color: color.brass,
+  },
+  plainTitle: { fontFamily: "Times-Roman", fontSize: 24, lineHeight: 1.16, color: color.ink },
+  plainTitleWithCompany: { marginTop: 6 },
+  plainMetaRow: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", marginTop: 12 },
+  plainMeta: { color: color.faint, fontSize: 9 },
+  plainRule: { height: 1.5, backgroundColor: color.ink, marginTop: 18 },
+  plainRuleFine: { height: 0.5, backgroundColor: color.ink, marginTop: 3, opacity: 0.55 },
   body: { paddingHorizontal: 44, paddingTop: 28 },
   label: {
     fontSize: 7.5,
@@ -136,7 +160,7 @@ const styles = StyleSheet.create({
   footer: { position: "absolute", left: 44, right: 44, bottom: 24 },
   footerRule: { height: 0.75, backgroundColor: color.line, marginBottom: 7 },
   footerRow: { flexDirection: "row", justifyContent: "space-between" },
-  footerText: { fontSize: 7.5, color: color.faint, letterSpacing: 0.4 },
+  footerText: { fontSize: 7.5, color: color.faint, letterSpacing: 0.4, flexShrink: 1, marginRight: 12 },
 });
 
 function Mark() {
@@ -154,11 +178,23 @@ function Label({ children, first = false }: { children: string; first?: boolean 
   return <Text style={first ? [styles.label, styles.firstLabel] : styles.label}>{children}</Text>;
 }
 
-export function SessionDocument({ session }: { session: Session }) {
+export function SessionDocument({
+  session,
+  options,
+}: {
+  session: Session;
+  options?: DocumentOptions;
+}) {
+  const { branded, title: displayTitle, company } = resolveDocumentOptions(session, options);
   const notes = session.notes;
   const preset = OUTPUT_PRESETS[session.kind];
   const date = format(session.createdAt, "EEEE, d MMMM yyyy · HH:mm");
   const kind = KIND_LABEL[session.kind] ?? "Meeting";
+  const footerNote = branded
+    ? company
+      ? `${company} · Made with JotBox`
+      : "JotBox · the notes are written while you listen"
+    : company || `${kind} notes`;
   const hasNotes = Boolean(
     notes &&
       (notes.summary.trim() ||
@@ -207,40 +243,63 @@ export function SessionDocument({ session }: { session: Session }) {
 
   return (
     <Document
-      title={`${session.title} · JotBox`}
-      author="JotBox"
+      title={`${displayTitle} · ${branded ? "JotBox" : company || "Notes"}`}
+      author={company || "JotBox"}
       subject={`${kind} notes`}
-      creator="JotBox"
-      producer="JotBox"
+      creator={company || "JotBox"}
+      producer={company || "JotBox"}
       keywords="JotBox, notes, meeting, summary"
     >
       <Page size="A4" style={styles.page} wrap>
-        <View style={styles.hero}>
-          <View style={styles.brandRow}>
-            <View style={styles.brandLeft}>
-              <Mark />
-              <Text style={styles.brand}>JotBox</Text>
+        {branded ? (
+          <View style={styles.hero}>
+            <View style={styles.brandRow}>
+              <View style={styles.brandLeft}>
+                <Mark />
+                <Text style={styles.brand}>JotBox</Text>
+              </View>
+              <Text style={styles.kicker}>{kind} notes</Text>
             </View>
-            <Text style={styles.kicker}>{kind} notes</Text>
+            {company ? <Text style={styles.company}>{company}</Text> : null}
+            <Text style={company ? [styles.title, styles.titleWithCompany] : styles.title}>{displayTitle}</Text>
+            <View style={styles.metaRow}>
+              <Text style={styles.meta}>{date}</Text>
+              {session.durationSec > 0 && (
+                <>
+                  <View style={styles.metaDot} />
+                  <Text style={styles.meta}>{formatClock(session.durationSec)}</Text>
+                </>
+              )}
+              {notes && (
+                <>
+                  <View style={styles.metaDot} />
+                  <Text style={styles.meta}>{notes.source === "studio" ? "Written from the room" : "Quick notes"}</Text>
+                </>
+              )}
+            </View>
+            <View style={styles.heroRule} />
           </View>
-          <Text style={styles.title}>{session.title}</Text>
-          <View style={styles.metaRow}>
-            <Text style={styles.meta}>{date}</Text>
-            {session.durationSec > 0 && (
-              <>
-                <View style={styles.metaDot} />
-                <Text style={styles.meta}>{formatClock(session.durationSec)}</Text>
-              </>
-            )}
-            {notes && (
-              <>
-                <View style={styles.metaDot} />
-                <Text style={styles.meta}>{notes.source === "studio" ? "Written from the room" : "Quick notes"}</Text>
-              </>
-            )}
+        ) : (
+          <View style={styles.plainHeader}>
+            {company ? <Text style={styles.plainCompany}>{company}</Text> : null}
+            <Text style={company ? [styles.plainTitle, styles.plainTitleWithCompany] : styles.plainTitle}>
+              {displayTitle}
+            </Text>
+            <View style={styles.plainMetaRow}>
+              <Text style={styles.plainMeta}>{date}</Text>
+              {session.durationSec > 0 && (
+                <>
+                  <View style={styles.metaDot} />
+                  <Text style={styles.plainMeta}>{formatClock(session.durationSec)}</Text>
+                </>
+              )}
+              <View style={styles.metaDot} />
+              <Text style={styles.plainMeta}>{kind} notes</Text>
+            </View>
+            <View style={styles.plainRule} />
+            <View style={styles.plainRuleFine} />
           </View>
-          <View style={styles.heroRule} />
-        </View>
+        )}
 
         <View style={styles.body}>
           {hasNotes && notes ? (
@@ -345,15 +404,16 @@ export function SessionDocument({ session }: { session: Session }) {
           {source}
 
           <Text style={styles.closing}>
-            MADE WITH JOTBOX · Notes are a summary of what was said, not a word-for-word record. Check names, numbers
-            and owners before sharing.
+            {branded
+              ? "MADE WITH JOTBOX · Notes are a summary of what was said, not a word-for-word record. Check names, numbers and owners before sharing."
+              : "Notes are a summary of what was said, not a word-for-word record. Check names, numbers and owners before sharing."}
           </Text>
         </View>
 
         <View style={styles.footer} fixed>
           <View style={styles.footerRule} />
           <View style={styles.footerRow}>
-            <Text style={styles.footerText}>JotBox · the notes are written while you listen</Text>
+            <Text style={styles.footerText}>{footerNote}</Text>
             <Text
               style={styles.footerText}
               render={({ pageNumber, totalPages }) => `${pageNumber} of ${totalPages}`}
