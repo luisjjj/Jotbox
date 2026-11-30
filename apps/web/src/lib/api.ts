@@ -642,9 +642,10 @@ const SAVE_TIMEOUT_MS = 30_000;
 const JOB_TIMEOUT_MS = 20_000;
 
 // A long recording sent from a slow phone link needs more time than a short
-// one. Budget a floor of 40 KB/s plus a minute, and cap at 20 minutes.
+// one. 40 KB/s is a bad but real mobile uplink; the 40 minute ceiling leaves
+// room for a two hour recording on it without letting a dead transfer hang.
 function storageTimeout(size: number) {
-  return Math.min(20 * 60_000, Math.max(120_000, Math.round((size / 40_000) * 1000) + 60_000));
+  return Math.min(40 * 60_000, Math.max(120_000, Math.round((size / 40_000) * 1000) + 60_000));
 }
 
 function wait(ms: number) {

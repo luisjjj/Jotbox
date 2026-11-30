@@ -18,6 +18,10 @@ import { HttpError, assertSameOrigin, readJson, requireMethod, sendJson } from "
  */
 
 const STALE_RUNNING_MINUTES = 10;
+// The function has 300 seconds. Once speech has eaten this much of it, the
+// notes pass moves to a fresh invocation instead of racing the timeout with
+// words that are already saved.
+const NOTES_HANDOFF_MS = 150_000;
 
 export function linesFromWords(words, text) {
   if (!Array.isArray(words) || !words.length) {
@@ -202,6 +206,14 @@ export async function runJob(jobId) {
           }),
         ],
       );
+
+      // A two hour file can spend most of the invocation on speech. Queue the
+      // job again so the next poll writes the notes with a full time budget,
+      // reusing the words that just landed instead of transcribing twice.
+      if (Date.now() - startedAt > NOTES_HANDOFF_MS) {
+        await query("update ai_jobs set status = 'queued', updated_at = now() where id = $1", [job.id]);
+        return jobView(await current(job.id));
+      }
     }
 
     const notesStarted = Date.now();

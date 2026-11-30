@@ -109,6 +109,79 @@ describe("SessionDocument", () => {
     expect(buffer.length).toBeGreaterThan(2_000);
   });
 
+  it("keeps long jottings, sections and transcripts whole across pages", async () => {
+    const longScratch = Array.from(
+      { length: 220 },
+      (_, index) => `Jot ${index + 1}: the bank file and the merchant note still need one clear owner.`,
+    ).join("\n");
+    const session: Session = {
+      ...fullSession,
+      scratch: longScratch,
+      notes: {
+        ...fullSession.notes!,
+        summary: "The room went back over the payout window and the promise made to merchants. ".repeat(34),
+        highlights: Array.from(
+          { length: 16 },
+          (_, index) => `Highlight ${index + 1}: the cutoff slipped again and merchants were told to wait.`,
+        ),
+        actions: Array.from({ length: 14 }, (_, index) => ({
+          id: `long-action-${index}`,
+          text: `Action ${index + 1}: call the bank, confirm the batch, and write the merchant note in plain words.`,
+          owner: "Ada",
+          done: false,
+        })),
+        sections: Array.from({ length: 10 }, (_, section) => ({
+          heading: `Section ${section + 1}`,
+          bullets: Array.from(
+            { length: 8 },
+            (_, bullet) =>
+              `Bullet ${section + 1}.${bullet + 1}: the team re-pulled the failed batches and checked for duplicates.`,
+          ),
+        })),
+      },
+      transcript: Array.from({ length: 120 }, (_, index) => ({
+        id: `long-line-${index}`,
+        text:
+          index === 119
+            ? "Last spoken line marker zebra."
+            : `Spoken line ${index + 1}: we will send the note before four and check the cutoff.`,
+        at: index * 6,
+        speaker: index % 2 === 0 ? "Ada" : "Chinedu",
+      })),
+    };
+    const buffer = await renderToBuffer(<SessionDocument session={session} />);
+    const pdf = await getDocumentProxy(new Uint8Array(buffer));
+    const { text } = await extractText(pdf, { mergePages: true });
+    expect(text).toContain("Jot 220:");
+    expect(text).toContain("Section 10");
+    expect(text).toContain("Bullet 10.8");
+    expect(text).toContain("Last spoken line marker zebra");
+    expect(text).toContain("MADE WITH JOTBOX");
+    expect(pdf.numPages).toBeGreaterThan(3);
+    // Nothing from the body may run into the fixed footer band, and no line may
+    // run past the page edge. The only text allowed near the bottom edge is the
+    // footer itself.
+    for (let number = 1; number <= pdf.numPages; number += 1) {
+      const page = await pdf.getPage(number);
+      const content = await page.getTextContent();
+      for (const item of content.items) {
+        if (!("str" in item) || !item.str.trim()) continue;
+        const line = item.str.trim();
+        const left = item.transform[4];
+        expect(
+          left >= 40 && left + item.width <= 557,
+          `body text "${line}" runs past the page edge on page ${number}`,
+        ).toBe(true);
+        if (item.transform[5] >= 45) continue;
+        expect(
+          line === `${number} of ${pdf.numPages}` || line.includes("JotBox"),
+          `body text "${line}" sits in the footer band on page ${number}`,
+        ).toBe(true);
+      }
+    }
+    writeFileSync(previewPath("long-pdf-preview.pdf"), buffer);
+  }, 30_000);
+
   it("keeps hallucinated spoken words out of the PDF", async () => {
     const junk = [
       "[2 >$>0 ,>$ @$ @ 5>[]",

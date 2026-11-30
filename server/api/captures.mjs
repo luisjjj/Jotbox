@@ -88,7 +88,7 @@ const session = z.object({
 const EXPIRED_LIVE_ERROR =
   "This capture stayed open for more than 4 hours, so JotBox ended it. The words that were saved are here. Write the notes from them.";
 
-const MAX_AUDIO_BYTES = 80 * 1024 * 1024;
+const MAX_AUDIO_BYTES = 300 * 1024 * 1024;
 
 async function readBuffer(req, limit) {
   if (Buffer.isBuffer(req.body)) {

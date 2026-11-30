@@ -33,7 +33,7 @@ const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
 const XAI_STT_URL = "https://api.x.ai/v1/stt";
 const XAI_CHAT_URL = "https://api.x.ai/v1/chat/completions";
 
-const MAX_AUDIO = 80 * 1024 * 1024;
+const MAX_AUDIO = 300 * 1024 * 1024;
 const MAX_LIVE_AUDIO = 2 * 1024 * 1024;
 const GROQ_FREE_MAX = 24 * 1024 * 1024;
 const MAX_TRANSCRIPT = 80_000;
@@ -868,7 +868,9 @@ function scribeClientFor() {
   if (!scribeClient || scribeClientKey !== apiKey) {
     scribeClient = new ElevenLabsClient({
       apiKey,
-      timeoutInSeconds: 240,
+      // Sit just under the function ceiling so a two hour recording is not cut
+      // off by our own timeout a few seconds before it finishes.
+      timeoutInSeconds: 290,
       maxRetries: 0,
       // Keep the gateway retry policy so a rate limit is absorbed the same way
       // as every other provider.
