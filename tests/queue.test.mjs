@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { OVERAGE_GRACE_SECONDS, decideQuota, overLimitMessage } from "../server/api/quota.mjs";
 import { chunkCapture, citationsFrom, fuseRanks } from "../server/api/memory-index.mjs";
 import { audioKeyFor, presignAudio, retentionDays, storageConfigured } from "../server/api/storage.mjs";
-import { jobView, linesFromWords } from "../server/api/jobs.mjs";
+import { dispatchToken, jobView, linesFromWords, validDispatchToken } from "../server/api/jobs.mjs";
 
 test("quota decisions count reserved time and keep the grace window", () => {
   const allowed = decideQuota({ usedSeconds: 1000, reservedSeconds: 500, limitSeconds: 3600, seconds: 2000 });
@@ -185,6 +185,34 @@ test("job view exposes the staged words before the notes land", () => {
   assert.equal(view.result.notes, null);
   assert.equal(view.createdAt, 1_760_000_000_000);
   assert.equal(jobView({ ...row, result: null }).stage, null);
+});
+
+test("job dispatch tokens are signed and reject tampering", () => {
+  const saved = {
+    JOB_DISPATCH_SECRET: process.env.JOB_DISPATCH_SECRET,
+    CRON_SECRET: process.env.CRON_SECRET,
+  };
+  try {
+    delete process.env.JOB_DISPATCH_SECRET;
+    delete process.env.CRON_SECRET;
+    assert.equal(dispatchToken("job-1"), "");
+    assert.equal(validDispatchToken("job-1", "anything"), false);
+
+    process.env.CRON_SECRET = "cron-secret";
+    const token = dispatchToken("job-1");
+    assert.match(token, /^[0-9a-f]{64}$/);
+    assert.equal(validDispatchToken("job-1", token), true);
+    assert.equal(validDispatchToken("job-2", token), false);
+    assert.equal(validDispatchToken("job-1", `${token.slice(0, -2)}00`), false);
+
+    process.env.JOB_DISPATCH_SECRET = "dispatch-secret";
+    assert.equal(validDispatchToken("job-1", token), false);
+  } finally {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
 });
 
 test("job lines group words by speaker and pause", () => {  const lines = linesFromWords(

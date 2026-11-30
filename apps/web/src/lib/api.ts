@@ -505,6 +505,7 @@ export interface TranscribeJobInput {
   audioKey: string;
   titleIsDefault: boolean;
   tone?: string;
+  durationSec?: number;
 }
 
 export interface MemoryAnswer {
@@ -595,7 +596,13 @@ export const AUTH_EXPIRED_EVENT = "jotbox:auth-expired";
 function authExpired(path: string) {
   if (typeof window === "undefined") return;
   const route = path.split("?")[0];
-  if (route === "/api/auth/login" || route === "/api/auth/register" || route === "/api/auth/me") return;
+  if (
+    route === "/api/auth/login" ||
+    route === "/api/auth/register" ||
+    route === "/api/auth/me" ||
+    route === "/api/auth/providers"
+  )
+    return;
   window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT));
 }
 
@@ -734,6 +741,7 @@ async function putToStorage(url: string, blob: Blob, contentType: string) {
 
 export const api = {
   me: () => request<{ user: CloudUser | null }>("/api/auth/me"),
+  authProviders: () => request<{ google: boolean }>("/api/auth/providers"),
   login: (input: { email: string; password: string }) =>
     request<{ user: CloudUser }>("/api/auth/login", {
       method: "POST",
@@ -852,6 +860,13 @@ export const api = {
     (
       await request<{ job: TranscribeJob }>(
         `/api/transcribe?action=job&id=${encodeURIComponent(id)}`,
+        { signal: AbortSignal.timeout(JOB_TIMEOUT_MS) },
+      )
+    ).job,
+  getCaptureJob: async (captureId: string) =>
+    (
+      await request<{ job: TranscribeJob | null }>(
+        `/api/transcribe?action=job&capture=${encodeURIComponent(captureId)}`,
         { signal: AbortSignal.timeout(JOB_TIMEOUT_MS) },
       )
     ).job,

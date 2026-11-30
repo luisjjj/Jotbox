@@ -4,6 +4,7 @@ import { AlertCircle, ArrowLeft, Check, Eye, EyeOff, FileText, Loader2, Lock, Us
 import { toast } from "react-hot-toast";
 import { useAuth } from "@/auth/AuthProvider";
 import { Brand, BrandMark } from "@/components/Brand";
+import { api } from "@/lib/api";
 import { desktopBridge } from "@/lib/desktop";
 
 type Mode = "login" | "register";
@@ -11,6 +12,38 @@ type Mode = "login" | "register";
 function safeNext(value: string | null) {
   if (!value || !value.startsWith("/") || value.startsWith("//") || value.startsWith("/auth")) return "/app";
   return value;
+}
+
+const OAUTH_ERRORS: Record<string, string> = {
+  google_unavailable: "Google sign-in is not switched on for this site yet. Use email and password for now.",
+  google_denied: "Google sign-in was cancelled. Try again when you are ready.",
+  google_state: "That Google sign-in link expired. Try Google again.",
+  google_email: "Google did not confirm that email address. Use a verified Google account or email and password.",
+  google_conflict: "That email is already linked to a different Google account. Sign in with the Google account you used before.",
+  google_failed: "Google sign-in could not be completed. Try again or use email and password.",
+};
+
+function GoogleGlyph() {
+  return (
+    <svg viewBox="0 0 24 24" className="h-4 w-4" aria-hidden="true">
+      <path
+        fill="#4285F4"
+        d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47a5.54 5.54 0 0 1-2.4 3.63v3h3.88c2.27-2.09 3.54-5.17 3.54-8.87Z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 24c3.24 0 5.96-1.07 7.95-2.91l-3.88-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.26v3.09A12 12 0 0 0 12 24Z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.27 14.29A7.2 7.2 0 0 1 4.89 12c0-.8.14-1.57.38-2.29V6.62H1.26A12 12 0 0 0 0 12c0 1.94.47 3.77 1.26 5.38l4.01-3.09Z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.26 6.62l4.01 3.09C6.22 6.86 8.87 4.75 12 4.75Z"
+      />
+    </svg>
+  );
 }
 
 export default function Auth() {
@@ -24,10 +57,12 @@ export default function Auth() {
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(() => OAUTH_ERRORS[params.get("error") ?? ""] ?? null);
   const [submitting, setSubmitting] = useState(false);
   const [desktop] = useState(() => desktopBridge());
+  const [googleReady, setGoogleReady] = useState(false);
   const onDesktop = Boolean(desktop);
+  const googleHref = `/api/auth/google?next=${encodeURIComponent(next)}`;
   const nextQuery = next.includes("?") ? new URLSearchParams(next.slice(next.indexOf("?") + 1)) : null;
   const planIntent = nextQuery?.get("plan");
   const selectedPlan =
@@ -45,6 +80,20 @@ export default function Auth() {
     if (!desktop || loading) return;
     desktop.shellReady?.();
   }, [desktop, loading]);
+
+  useEffect(() => {
+    if (onDesktop) return;
+    let alive = true;
+    void api
+      .authProviders()
+      .then((result) => {
+        if (alive) setGoogleReady(result.google);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [onDesktop]);
 
   if (loading) {
     if (onDesktop) {
@@ -113,7 +162,20 @@ export default function Auth() {
           </p>
         </div>
       )}
-      <div className="seg mt-7 w-full">
+      {!onDesktop && googleReady && (
+        <>
+          <a href={googleHref} className="btn btn-line mt-6 w-full">
+            <GoogleGlyph />
+            Continue with Google
+          </a>
+          <div className="mt-5 flex items-center gap-3 text-[11.5px] font-medium uppercase tracking-[0.12em] text-faint">
+            <span className="h-px flex-1 bg-line" />
+            or use email
+            <span className="h-px flex-1 bg-line" />
+          </div>
+        </>
+      )}
+      <div className={googleReady && !onDesktop ? "seg mt-5 w-full" : "seg mt-7 w-full"}>
         <button type="button" className="seg-item flex-1" data-active={mode === "login"} onClick={() => switchMode("login")}>
           Sign in
         </button>

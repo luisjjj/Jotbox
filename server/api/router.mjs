@@ -1,6 +1,9 @@
 import { handleHealth } from "./health.mjs";
 import {
+  handleAuthProviders,
   handleForgotPassword,
+  handleGoogleCallback,
+  handleGoogleStart,
   handleLogin,
   handleLogout,
   handleMe,
@@ -11,6 +14,7 @@ import {
 import { handleCaptures } from "./captures.mjs";
 import { handleOrgs } from "./orgs.mjs";
 import { handleAssist, handleEnhance, handleLiveTranscribe, handleTranscribe } from "./ai.mjs";
+import { handleTranscribeJob } from "./jobs.mjs";
 import { handleBilling } from "./billing.mjs";
 import { handleShare } from "./share.mjs";
 import { handleDownloadWindows } from "./download.mjs";
@@ -27,6 +31,18 @@ export async function handleCoreApi(req, res) {
 
   if (pathname === "/api/health") {
     await handleHealth(req, res);
+    return true;
+  }
+  if (pathname === "/api/auth/providers") {
+    await handleAuthProviders(req, res);
+    return true;
+  }
+  if (pathname === "/api/auth/google") {
+    await handleGoogleStart(req, res);
+    return true;
+  }
+  if (pathname === "/api/auth/google/callback") {
+    await handleGoogleCallback(req, res);
     return true;
   }
   if (pathname === "/api/auth/register") {
@@ -77,8 +93,12 @@ export async function handleCoreApi(req, res) {
     return true;
   }
   if (pathname === "/api/transcribe") {
-    const live = new URL(req.url || "/", "http://localhost").searchParams.get("live") === "1";
-    await (live ? handleLiveTranscribe(req, res) : handleTranscribe(req, res));
+    const search = new URL(req.url || "/", "http://localhost").searchParams;
+    if (search.get("action") === "job") {
+      await handleTranscribeJob(req, res);
+      return true;
+    }
+    await (search.get("live") === "1" ? handleLiveTranscribe(req, res) : handleTranscribe(req, res));
     return true;
   }
   if (pathname === "/api/enhance") {

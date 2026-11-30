@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { enhanceSession, sanitizeSttContext, transcribeAudio } from "./ai.mjs";
 import { requireSession } from "./auth.mjs";
@@ -6,7 +6,7 @@ import { planForUser } from "./billing.mjs";
 import { glossaryForUser } from "./org-glossary.mjs";
 import { query } from "./pg.mjs";
 import { audioKeyFor, getAudio, presignAudio } from "./storage.mjs";
-import { HttpError, assertSameOrigin, readJson, requireMethod, sendJson } from "./http.mjs";
+import { HttpError, assertSameOrigin, publicOrigin, readJson, requireMethod, sendJson } from "./http.mjs";
 
 /**
  * Background note jobs.
@@ -15,13 +15,30 @@ import { HttpError, assertSameOrigin, readJson, requireMethod, sendJson } from "
  * moves to the session page. On Vercel the work is handed to `waitUntil`. On a
  * host without it, the first poll claims and runs the job, so the feature does
  * not depend on an external queue service.
+ *
+ * A reading can outlive the app: the tab can close, the phone can sleep, and
+ * the function that started the job can be cut off at its time limit. Two
+ * things keep the work moving without the client:
+ *
+ * 1. A signed self-dispatch wakes a fresh function with a full time budget when
+ *    the notes pass has to follow the transcript in a second invocation.
+ * 2. Long recordings also start a small watchdog chain that checks the job and
+ *    starts a worker whenever the current invocation stopped without finishing.
  */
 
-const STALE_RUNNING_MINUTES = 10;
+const STALE_RUNNING_MINUTES = 6;
 // The function has 300 seconds. Once speech has eaten this much of it, the
 // notes pass moves to a fresh invocation instead of racing the timeout with
 // words that are already saved.
 const NOTES_HANDOFF_MS = 150_000;
+// Watchdogs cost one sleeping invocation, so only recordings long enough to
+// outlast a single function get one.
+const WATCHDOG_MIN_SECONDS = 240;
+const WATCHDOG_SLEEP_MAX_MS = 120_000;
+const WATCHDOG_GAP_MS = 90_000;
+const WATCHDOG_MAX_HOPS = 40;
+// Leave the worker most of a fresh invocation instead of the tail of a sleeper.
+const WATCHDOG_HANDOFF_SLEEP_MS = 30_000;
 
 export function linesFromWords(words, text) {
   if (!Array.isArray(words) || !words.length) {
@@ -78,7 +95,102 @@ export function jobView(row) {
   };
 }
 
-export async function createJob({ userId, captureId, payload }) {
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function dispatchSecret() {
+  return process.env.JOB_DISPATCH_SECRET || process.env.CRON_SECRET || "";
+}
+
+export function dispatchToken(jobId) {
+  const secret = dispatchSecret();
+  if (!secret) return "";
+  return createHmac("sha256", secret).update(`jotbox-job:${jobId}`).digest("hex");
+}
+
+export function validDispatchToken(jobId, token) {
+  const expected = dispatchToken(jobId);
+  if (!expected || !token) return false;
+  const left = Buffer.from(expected);
+  const right = Buffer.from(String(token));
+  return left.length === right.length && timingSafeEqual(left, right);
+}
+
+/**
+ * Starts another function invocation for the same job. The next invocation is
+ * signed, so it can run without the person's cookie, and it gets its own full
+ * time budget. With no secret or no known origin, it stays a no-op and the
+ * client poll remains the fallback.
+ */
+function selfDispatch(origin, jobId, { wakeAt = 0, hop = 0, worker = false } = {}) {
+  if (!origin || !dispatchSecret() || hop > WATCHDOG_MAX_HOPS) return Promise.resolve();
+  const params = new URLSearchParams({ action: "job", job: jobId, token: dispatchToken(jobId) });
+  if (wakeAt) params.set("wake", String(wakeAt));
+  if (hop) params.set("hop", String(hop));
+  if (worker) params.set("worker", "1");
+  const request = fetch(`${origin.replace(/\/+$/, "")}/api/transcribe?${params}`, {
+    headers: { "x-jotbox-dispatch": "1" },
+  })
+    .then((response) => response.text())
+    .catch(() => undefined);
+  if (process.env.VERCEL) {
+    // Keep this invocation alive until the next one has accepted the handoff.
+    return import("@vercel/functions")
+      .then(({ waitUntil }) => waitUntil(request))
+      .catch(() => undefined);
+  }
+  return request;
+}
+
+function watchdogDelayMs(durationSec) {
+  // Scribe has been running around 40 times faster than realtime. Wake a little
+  // after that estimate, inside one function's window.
+  return Math.min(WATCHDOG_SLEEP_MAX_MS, 20_000 + Math.round((durationSec * 1000) / 30));
+}
+
+function startWatchdog(origin, job, wakeAt) {
+  const durationSec = Number(job?.payload?.durationSec) || 0;
+  if (!origin || durationSec < WATCHDOG_MIN_SECONDS) return;
+  void selfDispatch(origin, job.id, {
+    wakeAt: wakeAt ?? Date.now() + watchdogDelayMs(durationSec),
+    hop: 1,
+  });
+}
+
+/**
+ * One link in the watchdog chain. It never does the heavy work itself after a
+ * long sleep: it starts a fresh worker for that, then keeps watching.
+ */
+async function watchJob(res, { origin, jobId, wakeAt, hop }) {
+  const wait = Math.min(Math.max(0, wakeAt - Date.now()), WATCHDOG_SLEEP_MAX_MS);
+  if (wait > 0) await sleep(wait);
+
+  const row = await current(jobId);
+  if (!row || row.status === "done" || row.status === "failed") {
+    sendJson(res, 200, { job: row ? jobView(row) : null });
+    return;
+  }
+  const startedAt = row.started_at ? new Date(row.started_at).getTime() : 0;
+  const stale = row.status === "running" && (!startedAt || Date.now() - startedAt > STALE_RUNNING_MINUTES * 60_000);
+  let finished = false;
+  if (row.status === "queued" || stale) {
+    if (wait > WATCHDOG_HANDOFF_SLEEP_MS) {
+      // A worker from this invocation would race the function ceiling.
+      void selfDispatch(origin, jobId, { hop: hop + 1, worker: true });
+    } else {
+      const worked = await runJob(jobId, { origin, hop: hop + 1 });
+      finished = worked?.status === "done" || worked?.status === "failed";
+    }
+  }
+  if (!finished && hop < WATCHDOG_MAX_HOPS) {
+    void selfDispatch(origin, jobId, { wakeAt: Date.now() + WATCHDOG_GAP_MS, hop: hop + 1 });
+  }
+  const fresh = await current(jobId);
+  sendJson(res, 202, { job: fresh ? jobView(fresh) : null });
+}
+
+export async function createJob({ userId, captureId, payload, origin = null }) {
   const active = await query(
     `select * from ai_jobs
       where user_id = $1 and capture_id = $2 and status in ('queued', 'running')
@@ -86,7 +198,11 @@ export async function createJob({ userId, captureId, payload }) {
       limit 1`,
     [userId, captureId],
   );
-  if (active.rows[0]) return jobView(active.rows[0]);
+  if (active.rows[0]) {
+    // The first create already started its watchdog. A retried create must not
+    // start a second chain for the same job.
+    return jobView(active.rows[0]);
+  }
 
   const result = await query(
     `insert into ai_jobs (user_id, capture_id, kind, payload)
@@ -95,14 +211,17 @@ export async function createJob({ userId, captureId, payload }) {
     [userId, captureId, JSON.stringify(payload)],
   );
   const job = result.rows[0];
+  // The watchdog starts before the work, so a job keeps moving even when the
+  // app is closed and this invocation is cut off.
+  startWatchdog(origin, job);
   // Register the background slot before the response goes out, so the work
   // keeps running after this request returns.
-  await dispatch(job.id);
+  await dispatch(job.id, { origin });
   return jobView(job);
 }
 
-async function dispatch(jobId) {
-  const work = runJob(jobId).catch((error) => {
+async function dispatch(jobId, { origin = null, hop = 0 } = {}) {
+  const work = runJob(jobId, { origin, hop }).catch((error) => {
     console.warn("[jotbox-jobs] run failed", jobId, error instanceof Error ? error.message : error);
   });
   if (process.env.VERCEL) {
@@ -135,7 +254,7 @@ async function current(jobId) {
   return result.rows[0] ?? null;
 }
 
-export async function runJob(jobId) {
+export async function runJob(jobId, { origin = null, hop = 0 } = {}) {
   const job = await claim(jobId);
   if (!job) {
     const row = await current(jobId);
@@ -208,10 +327,13 @@ export async function runJob(jobId) {
       );
 
       // A two hour file can spend most of the invocation on speech. Queue the
-      // job again so the next poll writes the notes with a full time budget,
-      // reusing the words that just landed instead of transcribing twice.
+      // job again so the next invocation writes the notes with a full time
+      // budget, reusing the words that just landed instead of transcribing
+      // twice. Start that invocation now: waiting for a client poll would leave
+      // the job stuck whenever the app is closed.
       if (Date.now() - startedAt > NOTES_HANDOFF_MS) {
         await query("update ai_jobs set status = 'queued', updated_at = now() where id = $1", [job.id]);
+        void selfDispatch(origin, job.id, { hop: hop + 1, worker: true });
         return jobView(await current(job.id));
       }
     }
@@ -256,7 +378,7 @@ export async function runJob(jobId) {
   }
 }
 
-export async function getJob({ userId, id }) {
+export async function getJob({ userId, id, origin = null }) {
   const row = await current(id);
   if (!row || row.user_id !== userId) return null;
   // Polls are cheap reads. If a dispatch was lost, hand the job to a
@@ -267,11 +389,26 @@ export async function getJob({ userId, id }) {
     row.started_at &&
     Date.now() - new Date(row.started_at).getTime() > STALE_RUNNING_MINUTES * 60_000;
   if (queuedTooLong || stale) {
-    await dispatch(id);
+    await dispatch(id, { origin });
     const fresh = await current(id);
     return jobView(fresh ?? row);
   }
   return jobView(row);
+}
+
+/**
+ * The newest job for a capture, whoever started it. A reloaded tab or another
+ * device can find a running job without relying on a job id in local storage.
+ */
+export async function getJobForCapture({ userId, captureId }) {
+  const result = await query(
+    `select * from ai_jobs
+      where user_id = $1 and capture_id = $2
+      order by created_at desc
+      limit 1`,
+    [userId, captureId],
+  );
+  return result.rows[0] ? jobView(result.rows[0]) : null;
 }
 
 export async function sweepJobs() {
@@ -297,11 +434,34 @@ const jobInput = z.object({
   audioKey: z.string().max(300),
   titleIsDefault: z.boolean().default(false),
   tone: z.string().max(40).optional(),
+  durationSec: z.number().int().min(0).max(86_400).default(0),
 });
 
+async function handleJobDispatch(req, res, url, jobId) {
+  requireMethod(req, ["GET"]);
+  if (!uuid.safeParse(jobId).success) throw new HttpError(400, "A job id is required.");
+  if (!validDispatchToken(jobId, url.searchParams.get("token") || "")) {
+    throw new HttpError(403, "That dispatch is not signed.");
+  }
+  const origin = publicOrigin(req);
+  const hop = Math.max(0, Math.min(WATCHDOG_MAX_HOPS, Number(url.searchParams.get("hop")) || 0));
+  if (url.searchParams.get("worker") === "1") {
+    const job = await runJob(jobId, { origin, hop });
+    if (!job) throw new HttpError(404, "That job was not found.");
+    sendJson(res, 200, { job });
+    return;
+  }
+  await watchJob(res, { origin, jobId, wakeAt: Number(url.searchParams.get("wake")) || 0, hop });
+}
+
 export async function handleTranscribeJob(req, res) {
-  const { user } = await requireSession(req);
   const url = new URL(req.url || "/", "http://localhost");
+  const dispatchId = url.searchParams.get("job") || "";
+  if (dispatchId) {
+    await handleJobDispatch(req, res, url, dispatchId);
+    return;
+  }
+  const { user } = await requireSession(req);
 
   if (req.method === "POST") {
     assertSameOrigin(req);
@@ -324,6 +484,7 @@ export async function handleTranscribeJob(req, res) {
     const job = await createJob({
       userId: user.id,
       captureId: input.id,
+      origin: publicOrigin(req),
       payload: {
         title: input.title,
         kind: input.kind,
@@ -337,6 +498,7 @@ export async function handleTranscribeJob(req, res) {
         audioKey: input.audioKey,
         titleIsDefault: input.titleIsDefault,
         tone: input.tone || "warm-direct",
+        durationSec: input.durationSec,
       },
     });
     sendJson(res, 202, { job });
@@ -344,9 +506,16 @@ export async function handleTranscribeJob(req, res) {
   }
 
   if (req.method === "GET") {
+    const captureId = url.searchParams.get("capture") || "";
+    if (captureId) {
+      if (!uuid.safeParse(captureId).success) throw new HttpError(400, "A capture id is required.");
+      const job = await getJobForCapture({ userId: user.id, captureId });
+      sendJson(res, 200, { job });
+      return;
+    }
     const id = url.searchParams.get("id") || "";
     if (!uuid.safeParse(id).success) throw new HttpError(400, "A job id is required.");
-    const job = await getJob({ userId: user.id, id });
+    const job = await getJob({ userId: user.id, id, origin: publicOrigin(req) });
     if (!job) throw new HttpError(404, "That job was not found.");
     sendJson(res, 200, { job });
     return;
