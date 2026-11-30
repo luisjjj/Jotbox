@@ -14,9 +14,9 @@ const FOUNDERS = [
     initials: "HJ",
     focus: "Product, engineering, applied AI",
     bio: [
-      "Henkyaa is a software developer and entrepreneur passionate about building AI-powered products that solve real-world problems.",
-      "With a background in Computer Science and Engineering, he brings experience in product development, software engineering and applied AI.",
-      "At Jotbox, he leads the vision of transforming everyday conversations into searchable, actionable organisational knowledge.",
+      "Henkyaa Japheth Terna is the founder and CEO of JotBox. He is a software developer and entrepreneur with a background in Computer Science and Engineering, and he leads the company's product direction, engineering, and applied AI work.",
+      "He started JotBox from a simple observation: the most valuable knowledge in most organisations is spoken in meetings, lectures, and calls, then lost. His focus is turning that speech into structured notes people can search, share, and act on, without asking anyone to change how they meet.",
+      "He works directly on the transcription and notes pipeline, from speech recognition for Nigerian accents and Pidgin to the reports that reach the customer, and he measures each release against recordings from real rooms rather than clean test audio.",
     ],
   },
   {
@@ -25,7 +25,9 @@ const FOUNDERS = [
     initials: "OE",
     focus: "Growth, testing, brand",
     bio: [
-      "My name is Osifo Emmanuel. I'm an engineer, product tester, brand builder.",
+      "Osifo Emmanuel is co-founder and Head of Growth at JotBox. He is an engineer, product tester, and brand builder, and he owns how JotBox reaches teams and how it feels once they are inside it.",
+      "He leads the growth side of the company: positioning, messaging, distribution, and the partnerships that bring JotBox into new rooms. He also runs product testing, taking early builds into real meetings and lectures and turning what breaks into clear, prioritised fixes for the engineering team.",
+      "His work keeps the brand honest. Every claim JotBox makes is expected to be something he has tested himself, and customer feedback is treated as a direct input to the next release rather than a report that sits in a folder.",
     ],
   },
 ];
