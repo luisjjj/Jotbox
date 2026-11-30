@@ -5,6 +5,7 @@ import {
   buildGoogleAuthUrl,
   encodeOauthState,
   googleAuthConfigured,
+  googleEmailState,
   googleRedirectUri,
   readOauthState,
   safeNextPath,
@@ -82,6 +83,17 @@ test("the production auth handler keeps next in the URL for Google", async () =>
     state: location.searchParams.get("state"),
     next: "/account?plan=starter",
   });
+});
+
+test("a Google email that already exists links to that account, never duplicates it", () => {
+  // Signed up with a password first, now using Google: link the subject.
+  assert.equal(googleEmailState({ google_sub: null }, "google-1"), "link");
+  // Already linked to this same Google account: reuse it.
+  assert.equal(googleEmailState({ google_sub: "google-1" }, "google-1"), "link");
+  // Linked to a different Google account: refuse instead of overwriting.
+  assert.equal(googleEmailState({ google_sub: "google-2" }, "google-1"), "conflict");
+  // No account on that email yet: safe to create one.
+  assert.equal(googleEmailState(undefined, "google-1"), "create");
 });
 
 test("the OAuth state round trips, expires, and rejects tampering", () => {
