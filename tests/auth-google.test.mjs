@@ -1,0 +1,73 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  buildGoogleAuthUrl,
+  encodeOauthState,
+  googleAuthConfigured,
+  googleRedirectUri,
+  readOauthState,
+  safeNextPath,
+} from "../server/api/auth.mjs";
+
+test("Google sign-in stays off until both credentials are present", () => {
+  delete process.env.GOOGLE_CLIENT_ID;
+  delete process.env.GOOGLE_CLIENT_SECRET;
+  assert.equal(googleAuthConfigured(), false);
+
+  process.env.GOOGLE_CLIENT_ID = "client-id";
+  assert.equal(googleAuthConfigured(), false);
+
+  process.env.GOOGLE_CLIENT_SECRET = "client-secret";
+  assert.equal(googleAuthConfigured(), true);
+});
+
+test("the Google URL carries the callback, scopes, state, and account picker", () => {
+  process.env.GOOGLE_CLIENT_ID = "client-id";
+  process.env.GOOGLE_CLIENT_SECRET = "client-secret";
+
+  const url = new URL(buildGoogleAuthUrl({ origin: "https://example.test/", state: "state-123" }));
+  assert.equal(`${url.origin}${url.pathname}`, "https://accounts.google.com/o/oauth2/v2/auth");
+  assert.equal(url.searchParams.get("client_id"), "client-id");
+  assert.equal(url.searchParams.get("redirect_uri"), "https://example.test/api/auth/google/callback");
+  assert.equal(url.searchParams.get("response_type"), "code");
+  assert.equal(url.searchParams.get("scope"), "openid email profile");
+  assert.equal(url.searchParams.get("state"), "state-123");
+  assert.equal(url.searchParams.get("prompt"), "select_account");
+  assert.equal(googleRedirectUri("https://example.test/"), "https://example.test/api/auth/google/callback");
+});
+
+test("unconfigured Google sign-in fails with a setup message", () => {
+  delete process.env.GOOGLE_CLIENT_ID;
+  delete process.env.GOOGLE_CLIENT_SECRET;
+  assert.throws(() => buildGoogleAuthUrl({ origin: "https://example.test", state: "state" }), /not configured/);
+});
+
+test("only same-site paths survive as a post-sign-in destination", () => {
+  assert.equal(safeNextPath("/app"), "/app");
+  assert.equal(safeNextPath("/account?plan=starter"), "/account?plan=starter");
+  assert.equal(safeNextPath("https://evil.test"), "/app");
+  assert.equal(safeNextPath("//evil.test"), "/app");
+  assert.equal(safeNextPath("/\\evil.test"), "/app");
+  assert.equal(safeNextPath("/auth?next=%2Fapp"), "/app");
+  assert.equal(safeNextPath(""), "/app");
+  assert.equal(safeNextPath(null), "/app");
+});
+
+test("the OAuth state round trips, expires, and rejects tampering", () => {
+  const encoded = encodeOauthState({ state: "abcdefghijklmnopqrstuvwxyz", next: "/listen" });
+  assert.deepEqual(readOauthState(encoded), { state: "abcdefghijklmnopqrstuvwxyz", next: "/listen" });
+
+  const unsafe = encodeOauthState({ state: "abcdefghijklmnopqrstuvwxyz", next: "https://evil.test" });
+  assert.equal(readOauthState(unsafe)?.next, "/app");
+
+  const expired = encodeOauthState({
+    state: "abcdefghijklmnopqrstuvwxyz",
+    next: "/app",
+    issued: Date.now() - 11 * 60_000,
+  });
+  assert.equal(readOauthState(expired), null);
+
+  assert.equal(readOauthState("not-a-state"), null);
+  assert.equal(readOauthState(""), null);
+  assert.equal(readOauthState(encoded.slice(0, 8)), null);
+});

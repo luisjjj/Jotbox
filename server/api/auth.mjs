@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { z } from "zod";
 import { query } from "./pg.mjs";
 import { hashPassword, token, tokenHash, verifyPassword } from "./passwords.mjs";
@@ -23,9 +24,15 @@ import {
 
 const COOKIE = "jotbox_session";
 const REFERRAL_COOKIE = "jotbox_ref";
+const OAUTH_COOKIE = "jotbox_oauth";
 const SESSION_DAYS = 30;
 const SESSION_SECONDS = SESSION_DAYS * 24 * 60 * 60;
 const RESET_MINUTES = 60;
+const OAUTH_STATE_MINUTES = 10;
+
+const GOOGLE_AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/v2/auth";
+const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
+const GOOGLE_USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo";
 
 export const DASHBOARD_ROLES = ["student", "seminar", "hobbyist", "team"];
 
@@ -66,6 +73,174 @@ function publicUser(row) {
 
 function validationMessage(result) {
   return result.error?.issues?.[0]?.message || "Check the details and try again.";
+}
+
+function googleClient() {
+  const clientId = process.env.GOOGLE_CLIENT_ID?.trim() || "";
+  const clientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim() || "";
+  return { clientId, clientSecret, configured: Boolean(clientId && clientSecret) };
+}
+
+export function googleAuthConfigured() {
+  return googleClient().configured;
+}
+
+export function googleRedirectUri(origin) {
+  return `${String(origin).replace(/\/+$/, "")}/api/auth/google/callback`;
+}
+
+// The state cookie is host-scoped, so the callback has to return to the same
+// host the person started on. JOTBOX_PUBLIC_URL may point at the apex while
+// people browse www, so the request itself decides here.
+function authOrigin(req) {
+  const proto =
+    String(req.headers["x-forwarded-proto"] || "")
+      .split(",")[0]
+      .trim() || (req.socket?.encrypted ? "https" : "http");
+  const host = req.headers["x-forwarded-host"] || req.headers.host || "localhost:3100";
+  return `${proto}://${host}`;
+}
+
+export function safeNextPath(value) {
+  const path = typeof value === "string" ? value.trim() : "";
+  if (!path.startsWith("/") || path.startsWith("//") || path.startsWith("/auth")) return "/app";
+  if (path.includes("\\")) return "/app";
+  return path;
+}
+
+export function encodeOauthState({ state, next, issued = Date.now() }) {
+  return Buffer.from(JSON.stringify({ state, next: safeNextPath(next), issued })).toString("base64url");
+}
+
+export function readOauthState(value) {
+  try {
+    const parsed = JSON.parse(Buffer.from(String(value || ""), "base64url").toString("utf8"));
+    if (!parsed || typeof parsed.state !== "string" || parsed.state.length < 20) return null;
+    if (typeof parsed.issued !== "number" || Date.now() - parsed.issued > OAUTH_STATE_MINUTES * 60_000) return null;
+    return { state: parsed.state, next: safeNextPath(parsed.next) };
+  } catch {
+    return null;
+  }
+}
+
+function stateMatches(expected, actual) {
+  const left = Buffer.from(String(expected || ""));
+  const right = Buffer.from(String(actual || ""));
+  return left.length > 0 && left.length === right.length && crypto.timingSafeEqual(left, right);
+}
+
+export function buildGoogleAuthUrl({ origin, state }) {
+  const { clientId, configured } = googleClient();
+  if (!configured) throw new HttpError(503, "Google sign-in is not configured on this deployment.");
+  if (!state) throw new HttpError(400, "Google sign-in could not start. Try again.");
+  const url = new URL(GOOGLE_AUTHORIZE_URL);
+  url.searchParams.set("client_id", clientId);
+  url.searchParams.set("redirect_uri", googleRedirectUri(origin));
+  url.searchParams.set("response_type", "code");
+  url.searchParams.set("scope", "openid email profile");
+  url.searchParams.set("state", state);
+  url.searchParams.set("prompt", "select_account");
+  return url.toString();
+}
+
+function oauthCookie(req, value, maxAge) {
+  return serializeCookie(OAUTH_COOKIE, value, {
+    maxAge,
+    secure: isSecureRequest(req),
+    sameSite: "Lax",
+    path: "/api/auth",
+  });
+}
+
+function googleErrorRedirect(res, code, next) {
+  const params = new URLSearchParams({ error: code });
+  if (next && next !== "/app") params.set("next", next);
+  res.statusCode = 302;
+  res.setHeader("Location", `/auth?${params.toString()}`);
+  res.end();
+}
+
+async function exchangeGoogleCode(code, origin) {
+  const { clientId, clientSecret } = googleClient();
+  const response = await fetch(GOOGLE_TOKEN_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
+    body: new URLSearchParams({
+      grant_type: "authorization_code",
+      client_id: clientId,
+      client_secret: clientSecret,
+      code,
+      redirect_uri: googleRedirectUri(origin),
+    }),
+    signal: AbortSignal.timeout(15_000),
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !data?.access_token) {
+    throw new HttpError(502, data?.error_description || data?.error || "Google did not finish the sign-in.");
+  }
+  return data.access_token;
+}
+
+async function googleProfile(accessToken) {
+  const response = await fetch(GOOGLE_USERINFO_URL, {
+    headers: { Authorization: `Bearer ${accessToken}`, Accept: "application/json" },
+    signal: AbortSignal.timeout(15_000),
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !data?.sub || !data?.email) {
+    throw new HttpError(502, "Google did not return an account for this sign-in.");
+  }
+  return {
+    sub: String(data.sub),
+    email: String(data.email).trim().toLowerCase(),
+    emailVerified: data.email_verified === true,
+    name: String(data.name || "").trim().slice(0, 80),
+  };
+}
+
+async function userForGoogle(profile, req) {
+  const columns = "id, email, name, google_sub, dashboard_role, onboarded_at, created_at";
+  const bySub = await query(`select ${columns} from users where google_sub = $1 limit 1`, [profile.sub]);
+  if (bySub.rows[0]) return bySub.rows[0];
+
+  const byEmail = await query(`select ${columns} from users where lower(email) = $1 limit 1`, [profile.email]);
+  if (byEmail.rows[0]) {
+    const row = byEmail.rows[0];
+    if (row.google_sub && row.google_sub !== profile.sub) {
+      throw new HttpError(409, "This email is already linked to a different Google account.");
+    }
+    const linked = await query(
+      `update users
+          set google_sub = $2,
+              name = case when length(trim(name)) = 0 then $3 else name end,
+              updated_at = now()
+        where id = $1
+        returning ${columns}`,
+      [row.id, profile.sub, profile.name],
+    );
+    return linked.rows[0];
+  }
+
+  const partnerId = await referralPartnerFor(profile.email, req);
+  try {
+    const inserted = await query(
+      `insert into users (email, name, password_hash, google_sub, referral_partner_id, referred_at)
+       values ($1, $2, null, $3, $4, $5)
+       returning ${columns}`,
+      [profile.email, profile.name, profile.sub, partnerId, partnerId ? new Date() : null],
+    );
+    const user = inserted.rows[0];
+    await sendWelcomeEmail(publicUser(user)).catch((error) => {
+      console.error("[jotbox-auth] welcome email failed", error instanceof Error ? error.message : error);
+    });
+    return user;
+  } catch (error) {
+    if (error?.code === "23505") {
+      const retry = await query(`select ${columns} from users where google_sub = $1 limit 1`, [profile.sub]);
+      if (retry.rows[0]) return retry.rows[0];
+    }
+    throw error;
+  }
 }
 
 async function countAttempts(kind, key, minutes) {
@@ -212,6 +387,9 @@ export async function handleLogin(req, res) {
     [email],
   );
   const row = found.rows[0];
+  if (row && !row.password_hash) {
+    throw new HttpError(401, "This account signs in with Google. Continue with Google.");
+  }
   const valid = row ? await verifyPassword(password, row.password_hash) : false;
 
   if (!row || !valid) {
@@ -222,6 +400,59 @@ export async function handleLogin(req, res) {
   await clearAttempts("login", key);
   await issueSession(row.id, req, res);
   sendJson(res, 200, { user: publicUser(row) });
+}
+
+export async function handleAuthProviders(req, res) {
+  requireMethod(req, ["GET"]);
+  sendJson(res, 200, { google: googleAuthConfigured() });
+}
+
+export async function handleGoogleStart(req, res) {
+  requireMethod(req, ["GET"]);
+  const url = new URL(req.url || "/", "http://localhost");
+  const next = safeNextPath(url.searchParams.get("next"));
+  if (!googleAuthConfigured()) {
+    googleErrorRedirect(res, "google_unavailable", next);
+    return;
+  }
+  const state = token();
+  res.setHeader("Set-Cookie", oauthCookie(req, encodeOauthState({ state, next }), OAUTH_STATE_MINUTES * 60));
+  res.statusCode = 302;
+  res.setHeader("Location", buildGoogleAuthUrl({ origin: authOrigin(req), state }));
+  res.end();
+}
+
+export async function handleGoogleCallback(req, res) {
+  requireMethod(req, ["GET"]);
+  const url = new URL(req.url || "/", "http://localhost");
+  const stored = readOauthState(parseCookies(req)[OAUTH_COOKIE]);
+  const next = stored?.next || "/app";
+  const fail = (code) => {
+    res.setHeader("Set-Cookie", oauthCookie(req, "", 0));
+    googleErrorRedirect(res, code, next);
+  };
+
+  res.setHeader("Set-Cookie", oauthCookie(req, "", 0));
+
+  if (!googleAuthConfigured()) return fail("google_unavailable");
+  if (url.searchParams.get("error")) return fail("google_denied");
+  const code = url.searchParams.get("code") || "";
+  const state = url.searchParams.get("state") || "";
+  if (!code || !stored || !stateMatches(stored.state, state)) return fail("google_state");
+
+  try {
+    const accessToken = await exchangeGoogleCode(code, authOrigin(req));
+    const profile = await googleProfile(accessToken);
+    if (!profile.emailVerified) return fail("google_email");
+    const row = await userForGoogle(profile, req);
+    await issueSession(row.id, req, res);
+    res.statusCode = 302;
+    res.setHeader("Location", next);
+    res.end();
+  } catch (error) {
+    console.error("[jotbox-auth] google sign-in failed", error instanceof Error ? error.message : error);
+    return fail(error?.status === 409 ? "google_conflict" : "google_failed");
+  }
 }
 
 export async function handleLogout(req, res) {

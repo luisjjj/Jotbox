@@ -596,7 +596,13 @@ export const AUTH_EXPIRED_EVENT = "jotbox:auth-expired";
 function authExpired(path: string) {
   if (typeof window === "undefined") return;
   const route = path.split("?")[0];
-  if (route === "/api/auth/login" || route === "/api/auth/register" || route === "/api/auth/me") return;
+  if (
+    route === "/api/auth/login" ||
+    route === "/api/auth/register" ||
+    route === "/api/auth/me" ||
+    route === "/api/auth/providers"
+  )
+    return;
   window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT));
 }
 
@@ -735,6 +741,7 @@ async function putToStorage(url: string, blob: Blob, contentType: string) {
 
 export const api = {
   me: () => request<{ user: CloudUser | null }>("/api/auth/me"),
+  authProviders: () => request<{ google: boolean }>("/api/auth/providers"),
   login: (input: { email: string; password: string }) =>
     request<{ user: CloudUser }>("/api/auth/login", {
       method: "POST",

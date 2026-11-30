@@ -198,6 +198,23 @@ Password recovery is live at `/forgot-password` and `/reset-password`. Tokens ar
 
 Templates and the send helper live in [`server/api/email.mjs`](server/api/email.mjs). Auth wiring is in [`server/api/auth.mjs`](server/api/auth.mjs); billing receipts and cancellations are in [`server/api/billing.mjs`](server/api/billing.mjs).
 
+### Sign in with Google
+
+The sign-in and sign-up pages offer Google on the web app. Create an OAuth 2.0 web client in Google Cloud and add the deployment callback as an authorized redirect URI:
+
+```env
+GOOGLE_CLIENT_ID=...apps.googleusercontent.com
+GOOGLE_CLIENT_SECRET=...
+```
+
+```
+https://your-domain/api/auth/google/callback
+```
+
+The flow is the OAuth authorization code flow with a single-use, ten-minute state cookie scoped to `/api/auth`. The callback exchanges the code, checks that Google verified the email, then signs in the matching account, links Google to an existing email account, or creates a new one. New accounts have no password until the person asks for a reset, and the welcome email still goes out. The `next` path and plan intent are carried through the round trip, so a checkout started from pricing finishes after Google sign-in.
+
+Google sign-in is hidden in the Windows app because the OAuth window opens in the system browser and cannot share that session with the desktop shell. The desktop keeps email and password. If the same Google client also serves the calendar connection, keep both redirect URIs registered.
+
 ### Enterprise onboarding (private link)
 
 Enterprise is $25 per seat per month and includes a guided onboarding that you walk through with the customer. Create a private link after the deal is agreed:
@@ -360,6 +377,7 @@ If no provider is available, `buildNotes` falls back to `localNotes`: an on-devi
 ### Auth and sync
 
 - Passwords are hashed with `scrypt` and a per-user salt.
+- Google accounts are matched by Google's stable subject id and linked to an existing account only when Google confirms the email. The email and password form refuses an account that has no password and points the person to Google.
 - Sessions are random 256-bit tokens; only a SHA-256 hash is stored in `auth_sessions`.
 - Cookies are `HttpOnly`, `Secure` in production, `SameSite=Lax`, and last 30 days.
 - Mutating requests are checked against the request origin; login and signup have database-backed rate limits.

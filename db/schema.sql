@@ -10,14 +10,20 @@ create table if not exists users (
   id uuid primary key default gen_random_uuid(),
   email text not null unique,
   name text not null default '',
-  password_hash text not null,
+  password_hash text,
+  google_sub text,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   constraint users_email_not_blank check (length(trim(email)) > 3),
   constraint users_name_length check (length(name) <= 80)
 );
 
+-- Accounts created through Google have no password until they ask for a reset.
+alter table users alter column password_hash drop not null;
+alter table users add column if not exists google_sub text;
+
 create index if not exists users_email_lower_idx on users (lower(email));
+create unique index if not exists users_google_sub_idx on users (google_sub) where google_sub is not null;
 
 create table if not exists auth_sessions (
   id uuid primary key default gen_random_uuid(),

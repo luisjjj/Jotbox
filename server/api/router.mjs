@@ -1,6 +1,9 @@
 import { handleHealth } from "./health.mjs";
 import {
+  handleAuthProviders,
   handleForgotPassword,
+  handleGoogleCallback,
+  handleGoogleStart,
   handleLogin,
   handleLogout,
   handleMe,
@@ -28,6 +31,18 @@ export async function handleCoreApi(req, res) {
 
   if (pathname === "/api/health") {
     await handleHealth(req, res);
+    return true;
+  }
+  if (pathname === "/api/auth/providers") {
+    await handleAuthProviders(req, res);
+    return true;
+  }
+  if (pathname === "/api/auth/google") {
+    await handleGoogleStart(req, res);
+    return true;
+  }
+  if (pathname === "/api/auth/google/callback") {
+    await handleGoogleCallback(req, res);
     return true;
   }
   if (pathname === "/api/auth/register") {
