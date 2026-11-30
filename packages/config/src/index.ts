@@ -3,7 +3,7 @@ export const APP_CONFIG = {
   description: 'Notes from meetings, seminars, and lectures without the typing.',
   version: '0.4.0',
   maxRecordingDuration: 4 * 60 * 60,
-  maxFileSize: 80 * 1024 * 1024,
+  maxFileSize: 300 * 1024 * 1024,
   supportedAudioTypes: ['audio/webm', 'audio/mp4', 'audio/mpeg', 'audio/wav', 'audio/ogg', 'audio/m4a'],
   supportedAudioExtensions: ['.webm', '.mp4', '.m4a', '.mp3', '.wav', '.ogg'],
 } as const;

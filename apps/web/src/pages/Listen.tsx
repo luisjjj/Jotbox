@@ -250,7 +250,7 @@ function Setup() {
     event.target.value = "";
     if (!file) return;
     if (file.size > APP_CONFIG.maxFileSize) {
-      toast.error("That file is over 80 MB. Split it or upload a smaller recording.");
+      toast.error("That file is over 300 MB. Split it or upload a smaller recording.");
       return;
     }
     setUploading(true);
@@ -359,7 +359,7 @@ function Setup() {
                 : `Starts a ${KIND_META[kind].label.toLowerCase()} with the microphone. Change the shape below before you start.`}
             </p>
             <p className="mt-1 text-center text-[12px] leading-4 text-faint">
-              {APP_CONFIG.supportedAudioExtensions.join(" ").toUpperCase()} for uploads, up to 80 MB.
+              {APP_CONFIG.supportedAudioExtensions.join(" ").toUpperCase()} for uploads, up to 300 MB.
             </p>
           </div>
 

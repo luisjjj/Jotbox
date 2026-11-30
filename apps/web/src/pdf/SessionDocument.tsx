@@ -147,6 +147,22 @@ const styles = StyleSheet.create({
   time: { width: 38, fontSize: 8, color: color.faint },
   speaker: { fontFamily: "Helvetica-Bold", color: color.ink, fontSize: 9.5 },
   lineText: { flex: 1, fontSize: 9.5, lineHeight: 1.5, color: color.soft },
+  threadRow: { flexDirection: "row", marginBottom: 6 },
+  threadRowRight: { justifyContent: "flex-end" },
+  bubble: {
+    maxWidth: "80%",
+    borderRadius: 9,
+    borderWidth: 0.75,
+    borderColor: "#e4e0d3",
+    backgroundColor: "#f3efe4",
+    paddingHorizontal: 9,
+    paddingVertical: 7,
+  },
+  bubbleRight: { backgroundColor: "#ecf1ec", borderColor: "#dbe4da" },
+  bubbleHead: { flexDirection: "row", alignItems: "baseline", marginBottom: 2 },
+  bubbleName: { fontFamily: "Helvetica-Bold", fontSize: 8, color: color.brass, marginRight: 6 },
+  bubbleTime: { fontSize: 7, color: color.faint },
+  bubbleText: { fontSize: 9.5, lineHeight: 1.48, color: color.soft },
   closing: {
     marginTop: 24,
     paddingTop: 9,
@@ -213,9 +229,16 @@ export function SessionDocument({
   };
 
   const transcript = spokenLines(session.transcript);
+  const speakers = Array.from(
+    new Set(transcript.map((line) => line.speaker).filter((name): name is string => Boolean(name))),
+  );
+  // One voice reads best as plain lines. Two voices take a side each, like a
+  // chat. Three or more keep one column, with the name carrying the change.
+  const threaded = speakers.length > 1;
+  const twoSided = speakers.length === 2;
 
   const jottings = session.scratch.trim() ? (
-    <View style={styles.note} wrap={false}>
+    <View style={styles.note}>
       <Label first>What you jotted</Label>
       <Text style={styles.noteText}>{session.scratch.trim()}</Text>
     </View>
@@ -227,15 +250,34 @@ export function SessionDocument({
         <Label first>The source</Label>
         {jottings}
         <Label>Spoken words</Label>
-        {transcript.map((line) => (
-          <View key={line.id} style={styles.transcriptLine} wrap={false}>
-            <Text style={styles.time}>{formatClock(line.at)}</Text>
-            <Text style={styles.lineText}>
-              {line.speaker ? <Text style={styles.speaker}>{line.speaker}  </Text> : null}
-              {line.text}
-            </Text>
-          </View>
-        ))}
+        {threaded
+          ? transcript.map((line) => {
+              const right = twoSided && Boolean(line.speaker) && speakers.indexOf(line.speaker as string) === 1;
+              return (
+                <View
+                  key={line.id}
+                  style={right ? [styles.threadRow, styles.threadRowRight] : styles.threadRow}
+                  wrap={false}
+                >
+                  <View style={right ? [styles.bubble, styles.bubbleRight] : styles.bubble}>
+                    <View style={[styles.bubbleHead, right ? styles.threadRowRight : {}]}>
+                      {line.speaker ? <Text style={styles.bubbleName}>{line.speaker}</Text> : null}
+                      <Text style={styles.bubbleTime}>{formatClock(line.at)}</Text>
+                    </View>
+                    <Text style={styles.bubbleText}>{line.text}</Text>
+                  </View>
+                </View>
+              );
+            })
+          : transcript.map((line) => (
+              <View key={line.id} style={styles.transcriptLine} wrap={false}>
+                <Text style={styles.time}>{formatClock(line.at)}</Text>
+                <Text style={styles.lineText}>
+                  {line.speaker ? <Text style={styles.speaker}>{line.speaker}  </Text> : null}
+                  {line.text}
+                </Text>
+              </View>
+            ))}
       </View>
     ) : (
       jottings
@@ -347,7 +389,7 @@ export function SessionDocument({
                 <>
                   <Label first={takeFirst()}>{preset.followUpsLabel}</Label>
                   {notes.followUps.map((draft, index) => (
-                    <View key={`${draft.subject}-${index}`} style={styles.draft} wrap={false}>
+                    <View key={`${draft.subject}-${index}`} style={styles.draft}>
                       <Text style={styles.draftSubject}>{draft.subject}</Text>
                       <Text style={styles.draftMeta}>{draft.to ? `To ${draft.to}` : "No one named yet"}</Text>
                       <Text style={styles.draftBody}>{draft.body}</Text>
@@ -381,7 +423,7 @@ export function SessionDocument({
               )}
 
               {notes.sections.map((section) => (
-                <View key={section.heading} wrap={false}>
+                <View key={section.heading}>
                   <Text style={styles.sectionHeading}>{section.heading}</Text>
                   {section.bullets.map((bullet) => (
                     <View key={bullet} style={styles.bulletRow}>
