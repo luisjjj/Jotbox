@@ -866,8 +866,9 @@ test("notes parse fenced JSON, drop empty items and fail over between models", a
   assert.deepEqual(result.highlights, ["One", "Two"]);
   assert.deepEqual(result.blockers, ["The bank window slipped"]);
   assert.deepEqual(result.actions, [
-    { text: "Send the merchant note", owner: "Unassigned", due: "2026-11-20" },
+    { id: "action-1", text: "Send the merchant note", owner: "Unassigned", due: "2026-11-20", done: false },
   ]);
+  assert.equal(result.source, "studio");
   assert.deepEqual(result.followUps, [
     { to: "Ada", subject: "Merchant note", body: "Send it before four." },
   ]);

@@ -13,6 +13,16 @@ function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : "Your notes could not be updated.";
 }
 
+// Validation errors will not clear by retrying the same payload. Retry only
+// network drops, timeouts, rate limits and server errors.
+function isRetryable(error: unknown) {
+  if (error instanceof ApiError) {
+    if (error.status >= 400 && error.status < 500) return error.status === 408 || error.status === 429;
+    return true;
+  }
+  return true;
+}
+
 function pending(state = useSessions.getState()) {
   return {
     dirty: Object.fromEntries(Object.entries(state.dirty).filter(([id]) => !isSample(id))),
@@ -45,6 +55,9 @@ export function CloudSync() {
     let retryTimer = 0;
     let retryDelay = 1000;
     let starting = false;
+    // Remember a payload the server refused outright, so the same edit does not
+    // spin in a retry loop. A new edit changes the stamp and tries again.
+    let stuckOn: string | null = null;
 
     const schedule = (delay = 800) => {
       window.clearTimeout(timer);
@@ -58,6 +71,8 @@ export function CloudSync() {
       const ids = Object.keys(dirty);
       const gone = Object.keys(removed);
       if (!ids.length && !gone.length) return;
+      const key = JSON.stringify([dirty, removed]);
+      if (stuckOn === key) return;
 
       const sessions = state.sessions;
       const saves = ids
@@ -85,11 +100,12 @@ export function CloudSync() {
         if (disposed) return;
         if (failures.length) {
           useSync.getState().setError(errorMessage(failures[0].reason));
-          const limit = failures.some((failure) => failure.reason instanceof ApiError && failure.reason.status === 402);
-          // A plan limit will not clear by retrying. The next edit or a plan
-          // change asks the server again.
-          if (!limit) window.setTimeout(() => void flush(), 6000);
+          const permanent = failures.some((failure) => !isRetryable(failure.reason));
+          const now = pending();
+          stuckOn = permanent ? JSON.stringify([now.dirty, now.removed]) : null;
+          if (!permanent) window.setTimeout(() => void flush(), 6000);
         } else {
+          stuckOn = null;
           useSync.getState().setSynced();
           if (!useSessions.getState().sessions.some((session) => session.status === "live")) {
             void refreshUsage();
@@ -135,6 +151,7 @@ export function CloudSync() {
 
     const onRequestSync = async () => {
       if (disposed) return;
+      stuckOn = null;
       if (!ready) {
         window.clearTimeout(retryTimer);
         await start();
@@ -145,6 +162,7 @@ export function CloudSync() {
 
     const onOnline = () => {
       if (disposed) return;
+      stuckOn = null;
       if (!ready) {
         window.clearTimeout(retryTimer);
         retryDelay = 1000;

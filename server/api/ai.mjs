@@ -1191,16 +1191,18 @@ function parseNotes(content) {
           .map((item) => item.trim())
           .slice(0, 12)
       : [],
-    actions: value.actions.flatMap((item) => {
-      if (!item || typeof item !== "object" || typeof item.text !== "string" || !item.text.trim()) return [];
-      return [
-        {
-          text: item.text.trim(),
-          owner: typeof item.owner === "string" && item.owner.trim() ? item.owner.trim() : "Unassigned",
-          due: typeof item.due === "string" ? item.due.trim().slice(0, 40) : "",
-        },
-      ];
-    }),
+    actions: value.actions
+      .flatMap((item) => {
+        if (!item || typeof item !== "object" || typeof item.text !== "string" || !item.text.trim()) return [];
+        return [
+          {
+            text: item.text.trim(),
+            owner: typeof item.owner === "string" && item.owner.trim() ? item.owner.trim() : "Unassigned",
+            due: typeof item.due === "string" ? item.due.trim().slice(0, 40) : "",
+          },
+        ];
+      })
+      .map((action, index) => ({ id: `action-${index + 1}`, ...action, done: false })),
     followUps: Array.isArray(value.followUps)
       ? value.followUps
           .flatMap((item) => {
@@ -1221,6 +1223,8 @@ function parseNotes(content) {
       if (!item.heading.trim()) return [];
       return [{ heading: item.heading.trim(), bullets }];
     }),
+    // The client saves notes as-is, so the job must return the client shape.
+    source: "studio",
   };
 }
 
@@ -1337,9 +1341,9 @@ function mockNotes({ kind, title, scratch, transcript }) {
       "The bank window keeps landing nearer 4pm, so the same-day promise cannot hold.",
     ],
     actions: [
-      { text: "Send the merchant note before 4pm in plain language", owner: "Ada", due: new Date().toISOString().slice(0, 10) },
-      { text: "Re-pull the two failed batches and confirm there are no duplicates", owner: "Chinedu", due: "" },
-      { text: "Pause same-day payout promises until the cutoff holds", owner: "Team", due: "" },
+      { id: "action-1", text: "Send the merchant note before 4pm in plain language", owner: "Ada", due: new Date().toISOString().slice(0, 10), done: false },
+      { id: "action-2", text: "Re-pull the two failed batches and confirm there are no duplicates", owner: "Chinedu", due: "", done: false },
+      { id: "action-3", text: "Pause same-day payout promises until the cutoff holds", owner: "Team", due: "", done: false },
     ],
     followUps: [
       {
@@ -1364,6 +1368,7 @@ function mockNotes({ kind, title, scratch, transcript }) {
         ],
       },
     ],
+    source: "studio",
   };
 }
 
