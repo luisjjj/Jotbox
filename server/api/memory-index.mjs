@@ -110,6 +110,21 @@ export function chunkCapture({ transcript, notes } = {}) {
   return chunks.slice(0, MAX_CHUNKS).map((chunk, index) => ({ ...chunk, chunkIndex: index }));
 }
 
+/**
+ * jsonb_to_recordset matches recordset columns to JSON keys exactly, so the
+ * camelCase chunk fields are renamed before they reach Postgres. Without this
+ * every chunk_index arrives null and the NOT NULL column rejects the insert.
+ */
+export function chunkRows(chunks = []) {
+  return chunks.map((chunk) => ({
+    chunk_index: chunk.chunkIndex,
+    speaker: chunk.speaker ?? "",
+    start_sec: chunk.startSec ?? 0,
+    end_sec: chunk.endSec ?? 0,
+    text: chunk.text,
+  }));
+}
+
 export async function indexCapture(db, capture) {
   const captureId = capture?.id;
   if (!captureId) return 0;
@@ -133,7 +148,7 @@ export async function indexCapture(db, capture) {
       capture.org_id,
       capture.department_id ?? null,
       capture.user_id,
-      JSON.stringify(chunks),
+      JSON.stringify(chunkRows(chunks)),
     ],
   );
   return chunks.length;

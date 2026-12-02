@@ -86,7 +86,9 @@ const MAX_DOCUMENT_BYTES = 4 * 1024 * 1024;
 
 export async function readFileBody(req, limit) {
   const parsed = documentBytes(req.body);
-  if (parsed) {
+  // An empty buffer means the body was not actually parsed, so read the
+  // stream instead of trusting an empty file.
+  if (parsed?.length) {
     if (parsed.length > limit) throw new HttpError(413, "That file is larger than 4 MB.");
     return parsed;
   }

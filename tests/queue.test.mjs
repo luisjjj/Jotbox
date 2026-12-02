@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { OVERAGE_GRACE_SECONDS, decideQuota, overLimitMessage } from "../server/api/quota.mjs";
-import { chunkCapture, citationsFrom, fuseRanks } from "../server/api/memory-index.mjs";
+import { chunkCapture, chunkRows, citationsFrom, fuseRanks } from "../server/api/memory-index.mjs";
 import { audioKeyFor, presignAudio, retentionDays, storageConfigured } from "../server/api/storage.mjs";
 import { dispatchToken, jobView, linesFromWords, validDispatchToken } from "../server/api/jobs.mjs";
 
@@ -68,6 +68,22 @@ test("capture chunks split long single lines and fall back to notes", () => {
   assert.equal(fromNotes.length, 1);
   assert.equal(fromNotes[0].speaker, "Notes");
   assert.match(fromNotes[0].text, /Friday/);
+});
+
+test("chunk rows carry the exact keys jsonb_to_recordset reads", () => {
+  const chunks = chunkCapture({
+    transcript: [
+      { text: "We ship on Friday.", at: 5, speaker: "Ada" },
+      { text: "Support needs a brief.", at: 20, speaker: "Bola" },
+    ],
+  });
+  const rows = chunkRows(chunks);
+  assert.deepEqual(Object.keys(rows[0]).sort(), ["chunk_index", "end_sec", "speaker", "start_sec", "text"]);
+  assert.deepEqual(rows.map((row) => row.chunk_index), [0, 1]);
+  assert.equal(rows[0].start_sec, 5);
+  assert.equal(rows[1].speaker, "Bola");
+  const json = JSON.stringify(rows);
+  assert.doesNotMatch(json, /chunkIndex|startSec|endSec/);
 });
 
 test("rank fusion rewards chunks found by both searches", () => {
