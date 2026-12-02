@@ -104,7 +104,9 @@ function authOrigin(req) {
 export function safeNextPath(value) {
   const path = typeof value === "string" ? value.trim() : "";
   if (!path.startsWith("/") || path.startsWith("//") || path.startsWith("/auth")) return "/app";
-  if (path.includes("\\")) return "/app";
+  // Browsers treat "\" as "/" and strip tabs and newlines, so "/\evil.test"
+  // and "/\t/evil.test" would both land on another host.
+  if (/[\u0000-\u001f\u007f\\]/.test(path)) return "/app";
   return path;
 }
 

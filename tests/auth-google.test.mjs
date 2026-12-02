@@ -50,6 +50,9 @@ test("only same-site paths survive as a post-sign-in destination", () => {
   assert.equal(safeNextPath("https://evil.test"), "/app");
   assert.equal(safeNextPath("//evil.test"), "/app");
   assert.equal(safeNextPath("/\\evil.test"), "/app");
+  assert.equal(safeNextPath("/\t/evil.test"), "/app");
+  assert.equal(safeNextPath("/\n/evil.test"), "/app");
+  assert.equal(safeNextPath("/\u0000/evil.test"), "/app");
   assert.equal(safeNextPath("/auth?next=%2Fapp"), "/app");
   assert.equal(safeNextPath(""), "/app");
   assert.equal(safeNextPath(null), "/app");

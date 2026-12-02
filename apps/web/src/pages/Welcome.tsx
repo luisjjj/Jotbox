@@ -20,6 +20,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "@/auth/AuthProvider";
 import { Brand } from "@/components/Brand";
 import { useSessions } from "@/lib/store";
+import { safeNext } from "@/lib/safeNext";
 import { DASHBOARD_ROLES, ROLE_META, type DashboardRole } from "@/lib/roles";
 import {
   LANGUAGE_OPTIONS,
@@ -76,11 +77,6 @@ const TIERS: { key: PurchasePlan; name: string; hours: string; points: string[] 
     points: ["Everything in Starter", "Room for long lectures and all-day meetings", "Best value per hour"],
   },
 ];
-
-function safeNext(value: string | null) {
-  if (!value || !value.startsWith("/") || value.startsWith("//") || value.startsWith("/welcome")) return "/app";
-  return value;
-}
 
 function planIntentFrom(next: string): PurchasePlan | null {
   const query = next.includes("?") ? next.slice(next.indexOf("?") + 1) : "";
@@ -151,7 +147,7 @@ export default function Welcome() {
   const { user, updateRole } = useAuth();
   const navigate = useNavigate();
   const [params] = useSearchParams();
-  const next = safeNext(params.get("next"));
+  const next = safeNext(params.get("next"), ["/welcome"]);
   const intent = planIntentFrom(next);
   const packIntent = packIntentFrom(next);
 

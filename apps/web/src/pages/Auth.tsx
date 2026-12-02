@@ -6,13 +6,9 @@ import { useAuth } from "@/auth/AuthProvider";
 import { Brand, BrandMark } from "@/components/Brand";
 import { api } from "@/lib/api";
 import { desktopBridge } from "@/lib/desktop";
+import { safeNext } from "@/lib/safeNext";
 
 type Mode = "login" | "register";
-
-function safeNext(value: string | null) {
-  if (!value || !value.startsWith("/") || value.startsWith("//") || value.startsWith("/auth")) return "/app";
-  return value;
-}
 
 const OAUTH_ERRORS: Record<string, string> = {
   google_unavailable: "Google sign-in is not switched on for this site yet. Use email and password for now.",
@@ -50,7 +46,7 @@ export default function Auth() {
   const { user, loading, signIn, signUp } = useAuth();
   const navigate = useNavigate();
   const [params] = useSearchParams();
-  const next = safeNext(params.get("next"));
+  const next = safeNext(params.get("next"), ["/auth"]);
   const [mode, setMode] = useState<Mode>("login");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
