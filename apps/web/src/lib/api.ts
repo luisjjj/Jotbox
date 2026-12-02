@@ -624,6 +624,18 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (response.status === 401) authExpired(path);
 
   if (response.status === 204) return undefined as T;
+  if (response.status >= 500) {
+    const route = path.split("?")[0];
+    void import("./posthog").then(({ default: posthog, posthogEnabled }) => {
+      if (posthogEnabled) {
+        posthog.captureException(new Error(`API ${response.status} ${route}`), {
+          source: "api_response",
+          path: route,
+          status: response.status,
+        });
+      }
+    });
+  }
 
   const data = (await response.json().catch(() => null)) as { error?: string } | null;
   if (!response.ok) {
