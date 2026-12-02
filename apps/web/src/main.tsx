@@ -3,6 +3,8 @@ import ReactDOM from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
 import { registerSW } from "virtual:pwa-register";
 import App from "./App";
+import { ErrorBoundary } from "./components/ErrorBoundary";
+import { installCspReporter } from "./lib/cspReport";
 import { loadSampleSessions } from "./lib/seed";
 import { applyStoredTheme } from "./lib/theme";
 import "./lib/posthog";
@@ -10,6 +12,7 @@ import IslandPage from "./pages/IslandPage";
 import "./index.css";
 
 applyStoredTheme();
+installCspReporter();
 
 if (import.meta.env.PROD) {
   const MIN_CHECK_GAP_MS = 60_000;
@@ -51,7 +54,9 @@ ReactDOM.createRoot(root).render(
       <IslandPage />
     ) : (
       <BrowserRouter>
-        <App />
+        <ErrorBoundary>
+          <App />
+        </ErrorBoundary>
       </BrowserRouter>
     )}
   </React.StrictMode>,
