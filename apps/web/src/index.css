@@ -993,7 +993,7 @@
   .time-seek::after {
     content: "";
     position: absolute;
-    inset: -0.7rem -0.35rem;
+    inset: -0.7rem -0.6rem;
   }
 
   .range::-webkit-slider-thumb {

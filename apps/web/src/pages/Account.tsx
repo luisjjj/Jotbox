@@ -457,7 +457,7 @@ function PlanCard() {
                     type="button"
                     role="tab"
                     aria-selected={active}
-                    className={`flex-1 rounded-lg px-4 py-1.5 text-[13px] transition-colors sm:flex-none ${
+                    className={`flex-1 rounded-lg px-4 py-2.5 text-[13px] transition-colors sm:flex-none ${
                       active ? "bg-accent font-semibold text-accent-ink" : "font-medium text-muted hover:text-ink"
                     }`}
                     onClick={() => setTab(option)}
@@ -686,15 +686,15 @@ function AccountView({ user }: { user: CloudUser }) {
             </div>
           </div>
 
-          <div className="mt-5 grid grid-cols-3 gap-2">
+          <div className="mt-5 grid grid-cols-3 gap-1.5 sm:gap-2">
             {[
               { label: "Sessions", value: own.length },
               { label: "Minutes", value: minutes },
               { label: "With notes", value: notes },
             ].map((item) => (
-              <div key={item.label} className="rounded-xl border border-line bg-raised-2 p-3">
+              <div key={item.label} className="rounded-xl border border-line bg-raised-2 p-2.5 sm:p-3">
                 <p className="text-[18px] font-semibold leading-none text-ink">{item.value}</p>
-                <p className="mt-1.5 text-[11.5px] font-medium uppercase tracking-[0.08em] text-faint">{item.label}</p>
+                <p className="mt-1.5 text-[11.5px] font-medium uppercase tracking-[0.03em] text-faint sm:tracking-[0.08em]">{item.label}</p>
               </div>
             ))}
           </div>
