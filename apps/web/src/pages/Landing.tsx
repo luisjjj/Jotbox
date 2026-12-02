@@ -797,7 +797,7 @@ export default function Landing() {
                       type="button"
                       role="tab"
                       aria-selected={active}
-                      className={`flex-1 rounded-lg px-4 py-2 text-[13.5px] transition-colors sm:flex-none ${
+                      className={`flex-1 rounded-lg px-4 py-2.5 text-[13.5px] transition-colors sm:flex-none ${
                         active ? "bg-accent font-semibold text-accent-ink" : "font-medium text-muted hover:text-ink"
                       }`}
                       onClick={() => setPayMode(option)}
