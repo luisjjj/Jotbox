@@ -29,16 +29,16 @@ const transcriptLine = z.object({
 });
 
 const actionItem = z.object({
-  id: z.string().max(120),
-  text: z.string().max(4_000),
-  owner: z.string().max(160),
+  id: z.string().max(120).optional(),
+  text: z.string().max(4_000).default(""),
+  owner: z.string().max(160).default("Unassigned"),
   due: z.string().max(40).optional(),
-  done: z.boolean(),
+  done: z.boolean().default(false),
 });
 
 const noteSection = z.object({
-  heading: z.string().max(400),
-  bullets: z.array(z.string().max(8_000)).max(200),
+  heading: z.string().max(400).default(""),
+  bullets: z.array(z.string().max(8_000)).max(200).default([]),
 });
 
 const followUp = z.object({
@@ -48,14 +48,16 @@ const followUp = z.object({
 });
 
 const notes = z.object({
-  summary: z.string().max(40_000),
-  highlights: z.array(z.string().max(8_000)).max(200),
+  summary: z.string().max(40_000).default(""),
+  highlights: z.array(z.string().max(8_000)).max(200).default([]),
   decisions: z.array(z.string().max(8_000)).max(100).optional(),
   blockers: z.array(z.string().max(8_000)).max(100).optional(),
   followUps: z.array(followUp).max(20).optional(),
-  actions: z.array(actionItem).max(200),
-  sections: z.array(noteSection).max(100),
-  source: z.enum(["studio", "browser"]),
+  actions: z.array(actionItem).max(200).default([]),
+  sections: z.array(noteSection).max(100).default([]),
+  // Older notes and AI jobs may not carry a source. Only the display label
+  // uses it, so accept anything and keep the report.
+  source: z.enum(["studio", "browser"]).catch("browser"),
 });
 
 const participant = z.object({

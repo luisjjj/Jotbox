@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { normalizeSession } from "./normalize";
 import type { Session, SessionKind } from "./types";
 
 type Stamps = Record<string, number>;
@@ -44,7 +45,7 @@ export const useSessions = create<SessionStore>()(
       removed: {},
       upsert: (session) =>
         set((state) => ({
-          sessions: putSession(state.sessions, session),
+          sessions: putSession(state.sessions, normalizeSession(session)),
           dirty: isSample(session.id) ? state.dirty : { ...state.dirty, [session.id]: Date.now() },
           removed: isSample(session.id)
             ? state.removed
@@ -54,11 +55,15 @@ export const useSessions = create<SessionStore>()(
         set((state) => {
           const removed = { ...state.removed };
           delete removed[session.id];
-          return { sessions: putSession(state.sessions, session), removed };
+          return { sessions: putSession(state.sessions, normalizeSession(session)), removed };
         }),
       patch: (id, partial) =>
         set((state) => ({
-          sessions: state.sessions.map((session) => (session.id === id ? { ...session, ...partial } : session)),
+          sessions: state.sessions.map((session) => {
+            if (session.id !== id) return session;
+            const next = { ...session, ...partial };
+            return partial.notes !== undefined ? normalizeSession(next) : next;
+          }),
           dirty: isSample(id) ? state.dirty : { ...state.dirty, [id]: Date.now() },
         })),
       remove: (id) =>
@@ -115,10 +120,10 @@ export const useSessions = create<SessionStore>()(
     }),
     {
       name: "jotbox-sessions",
-      version: 2,
+      version: 3,
       migrate: (persisted) => {
         const state = (persisted ?? {}) as Partial<SessionStore>;
-        const sessions = Array.isArray(state.sessions) ? state.sessions : [];
+        const sessions = Array.isArray(state.sessions) ? state.sessions.map(normalizeSession) : [];
         const dirty =
           state.dirty ??
           Object.fromEntries(
