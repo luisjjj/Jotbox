@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { query, getPool } from "../server/api/pg.mjs";
-import { sendFounderNoteEmail } from "../server/api/email.mjs";
+import { sendFounderNoteEmail, sendFounderUpdateEmail } from "../server/api/email.mjs";
 
 /**
  * Founder check-ins. Preview is the default; nothing leaves the server until
@@ -59,9 +59,12 @@ function usage() {
 
   npm run founder:mail -- --preview [--min-sessions 1] [--role learner] [--since 2026-01-01]
   npm run founder:mail -- --send [--limit 20] [--min-sessions 1] [--role learner]
+  npm run founder:mail -- --send --update --all
   npm run founder:mail -- --send --to you@example.com
 
   Options:
+    --update               Send the product update note instead of the check-in.
+    --all                  Include accounts with no finished session (update runs).
     --call-url <url>       Booking link for calls. Without it the email asks for a reply.
     --reply-to <email>     Where replies go. Defaults to FOUNDER_EMAIL or EMAIL_FROM.
     --exclude <email>      Skip one address. FOUNDER_EMAIL is always skipped.
@@ -108,8 +111,10 @@ function founderSignature(args) {
 }
 
 async function audience(args) {
+  const update = Boolean(args.update);
   const limit = Math.max(1, Math.min(MAX_BATCH, Number(args.limit) || DEFAULT_BATCH));
-  const minSessions = Math.max(0, Math.min(1000, Number(args["min-sessions"] ?? 1) || 0));
+  const defaultSessions = update || args.all ? 0 : 1;
+  const minSessions = Math.max(0, Math.min(1000, Number(args["min-sessions"] ?? defaultSessions) || 0));
   const role = text(args.role) || null;
   const since = dateArg(args.since);
   if (text(args.since) && !since) throw new Error("--since is not a valid date. Use YYYY-MM-DD.");
@@ -120,7 +125,7 @@ async function audience(args) {
     `select u.id, u.email, u.name, u.dashboard_role,
             count(c.id)::int as sessions
        from users u
-       join captures c on c.user_id = u.id
+       left join captures c on c.user_id = u.id
        left join founder_outreach f on f.user_id = u.id
       where f.user_id is null
         and ($1::text is null or u.dashboard_role = $1)
@@ -131,6 +136,7 @@ async function audience(args) {
         and lower(u.email) not like '%@example.net'
         and lower(u.email) not like '%@example.org'
         and lower(u.email) not like '%@jotbox.test'
+        and lower(u.email) not like '%.local'
       group by u.id
      having count(c.id) >= $4
       order by count(c.id) desc, u.created_at asc
@@ -143,7 +149,7 @@ async function audience(args) {
        from (
          select u.id
            from users u
-           join captures c on c.user_id = u.id
+           left join captures c on c.user_id = u.id
            left join founder_outreach f on f.user_id = u.id
           where f.user_id is null
             and ($1::text is null or u.dashboard_role = $1)
@@ -154,6 +160,7 @@ async function audience(args) {
             and lower(u.email) not like '%@example.net'
             and lower(u.email) not like '%@example.org'
             and lower(u.email) not like '%@jotbox.test'
+            and lower(u.email) not like '%.local'
           group by u.id
          having count(c.id) >= $4
        ) people`,
@@ -181,9 +188,15 @@ async function preview(args) {
   }
   console.log("");
   console.log("Sample copy:");
-  console.log(
-    `  Hi ${(rows[0].name || "there").split(/\s+/)[0]},\n\n  I saw that you have used JotBox for ${rows[0].sessions} session${rows[0].sessions === 1 ? "" : "s"}, and I wanted to say thank you personally.`,
-  );
+  if (args.update) {
+    console.log(
+      `  Hi ${(rows[0].name || "there").split(/\s+/)[0]},\n\n  A quick update from me, since you have been using JotBox.\n\n  We shipped a few things this week: Google sign-in, documents in Memory, and long recordings that finish in the background.`,
+    );
+  } else {
+    console.log(
+      `  Hi ${(rows[0].name || "there").split(/\s+/)[0]},\n\n  I saw that you have used JotBox for ${rows[0].sessions} session${rows[0].sessions === 1 ? "" : "s"}, and I wanted to say thank you personally.`,
+    );
+  }
   if (callUrl) console.log(`\n  If it is easier to talk, pick a time here: ${callUrl}`);
   console.log("");
   console.log("Run again with --send to send, or --send --to you@example.com for one test.");
@@ -197,7 +210,8 @@ async function sendTest(args) {
     process.exitCode = 1;
     return;
   }
-  const result = await sendFounderNoteEmail({
+  const sender = args.update ? sendFounderUpdateEmail : sendFounderNoteEmail;
+  const result = await sender({
     to,
     name: text(args.name, "there"),
     sessions: Number(args.sessions) || 0,
@@ -223,6 +237,9 @@ async function sendBatch(args) {
   const { rows, total, callUrl } = await audience(args);
   const replyTo = replyToFor(args);
   const founderName = founderSignature(args);
+  const update = Boolean(args.update);
+  const sender = update ? sendFounderUpdateEmail : sendFounderNoteEmail;
+  const kind = update ? "An update from the JotBox founder" : "A quick note from the JotBox founder";
   let sent = 0;
   let skipped = 0;
   let failed = 0;
@@ -230,17 +247,17 @@ async function sendBatch(args) {
   for (const row of rows) {
     const claimed = await query(
       `insert into founder_outreach (user_id, subject)
-       values ($1, 'A quick note from the JotBox founder')
+       values ($1, $2)
        on conflict do nothing
        returning user_id`,
-      [row.id],
+      [row.id, kind],
     );
     if (!claimed.rows[0]) {
       skipped += 1;
       continue;
     }
 
-    const result = await sendFounderNoteEmail({
+    const result = await sender({
       to: row.email,
       name: row.name,
       sessions: row.sessions,

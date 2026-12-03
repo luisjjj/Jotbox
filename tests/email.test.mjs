@@ -4,6 +4,7 @@ import {
   emailConfigured,
   sendEmail,
   sendFounderNoteEmail,
+  sendFounderUpdateEmail,
   sendReferralPartnerEmail,
   sendRenewalReminderEmail,
   sendWelcomeEmail,
@@ -180,6 +181,40 @@ test("founder note is personal, mentions usage and sets reply-to", async () => {
   assert.match(body.text, /https:\/\/cal\.com\/jotbox/);
   assert.match(body.text, /Luis\nFounder, JotBox/);
   assert.match(body.html, /A note from Luis/);
+});
+
+test("founder update shares the shipped work and asks for feedback", async () => {
+  const result = await sendFounderUpdateEmail({
+    to: "ada@example.com",
+    name: "Ada Lovelace",
+    callUrl: "https://cal.com/jotbox",
+    replyTo: "founder@jotbox.online",
+    founderName: "Luis",
+  });
+
+  assert.equal(result.delivered, true);
+  const { init, body } = calls[0];
+  assert.match(init.headers["Idempotency-Key"], /^founder-update-ada_example_com-[0-9a-f]{16}$/);
+  assert.equal(body.replyTo, "founder@jotbox.online");
+  assert.equal(body.from, "Luis from JotBox <hello@jotbox.online>");
+  assert.equal(body.subject, "An update from Luis");
+  assert.match(body.text, /Hi Ada Lovelace/);
+  assert.match(body.text, /A quick update from me/);
+  assert.match(body.text, /Sign in with Google/);
+  assert.match(body.text, /Documents in Memory/);
+  assert.match(body.text, /background, even if you close the app/);
+  assert.match(body.text, /What is working, what is not/);
+  assert.match(body.text, /https:\/\/cal\.com\/jotbox/);
+  assert.match(body.text, /Luis\nFounder, JotBox/);
+  assert.match(body.html, /An update from Luis/);
+  assert.match(body.html, /https:\/\/www\.jotbox\.online\/app/);
+});
+
+test("founder update falls back to a reply when there is no booking link", async () => {
+  await sendFounderUpdateEmail({ to: "ada@example.com", name: "Ada" });
+  const { body } = calls[0];
+  assert.equal(body.subject, "A quick update from JotBox");
+  assert.match(body.text, /just reply and we will find a time/);
 });
 
 test("welcome email addresses the person by their full name", async () => {

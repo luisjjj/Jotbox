@@ -381,6 +381,61 @@ export async function sendFounderNoteEmail({
   });
 }
 
+export async function sendFounderUpdateEmail({
+  to,
+  name,
+  sessions = 0,
+  callUrl,
+  replyTo,
+  founderName = "",
+}) {
+  const person = personName(name, to);
+  const sender = cleanName(founderName);
+  const count = Number(sessions) || 0;
+  const signature = sender ? `${sender}\nFounder, JotBox` : "Founder, JotBox";
+  const subject = sender ? `An update from ${sender}` : "A quick update from JotBox";
+  const callLine = callUrl
+    ? `If it is easier to talk, pick a time here: ${callUrl}`
+    : "If a call is easier, just reply and we will find a time.";
+  const updates = [
+    "Sign in with Google, so you can skip the password.",
+    "Documents in Memory: upload a PDF or Word file and ask across it and your meetings (Pro).",
+    "Long recordings keep running in the background, even if you close the app.",
+  ];
+  const intro =
+    count > 0
+      ? "A quick update from me, since you have been using JotBox."
+      : "A quick update from me, since you joined JotBox.";
+  const listText = updates.map((item) => `- ${item}`).join("\n");
+  const ask =
+    "I am trying to make JotBox better for the people who actually use it. What is working, what is not, and what would make it a habit for you?";
+  const text = `Hi ${person},\n\n${intro}\n\nWe shipped a few things this week:\n\n${listText}\n\n${ask}\n\n${callLine}\n\nEither way, just reply to this email. I read every one.\n\n${signature}`;
+  const listHtml = `<ul style="margin:0 0 12px;padding:0 0 0 20px;font-family:${FONT_STACK};font-size:15px;line-height:1.7;color:#d6d8d0;">${updates
+    .map((item) => `<li style="margin:0 0 6px;">${escapeHtml(item)}</li>`)
+    .join("")}</ul>`;
+  return sendEmail({
+    to,
+    subject,
+    text,
+    html: layout({
+      heading: sender ? `An update from ${sender}` : "A quick update from JotBox",
+      body:
+        paragraph(intro) +
+        paragraph("We shipped a few things this week:") +
+        listHtml +
+        paragraph(ask) +
+        paragraph(callLine) +
+        paragraph("Either way, just reply to this email. I read every one."),
+      action: "Open JotBox",
+      actionUrl: `${publicAppUrl()}/app`,
+      footnote: sender ? `${escapeHtml(sender)}, founder of JotBox.` : "From the founder of JotBox.",
+    }),
+    from: founderFrom(sender),
+    replyTo: replyTo || undefined,
+    idempotencyKey: `founder-update-${String(to).replace(/[^A-Za-z0-9_-]+/g, "_")}-${contentKey(subject, text)}`,
+  });
+}
+
 export async function sendCancellationEmail(user, { periodEnd, planKey = "starter" } = {}) {
   const plan = planDetails(planKey);
   const until = periodEnd ? new Date(periodEnd) : null;
