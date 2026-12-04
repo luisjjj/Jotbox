@@ -94,7 +94,7 @@ export interface PartnerDashboard {
   payouts: PartnerPayout[];
 }
 
-export type IntegrationProvider = "google" | "outlook" | "jira";
+export type IntegrationProvider = "google" | "gmail" | "outlook" | "jira";
 export interface IntegrationProviderStatus {
   provider: IntegrationProvider;
   label: string;
@@ -1059,6 +1059,11 @@ export const api = {
     }),
   calendarUpcoming: (days = 7) =>
     request<CalendarFeed>(`/api/integrations?action=calendar&days=${days}`),
+  sendFollowUpEmail: (input: { sessionId: string; to: string[]; subject: string; text: string }) =>
+    request<{ id: string; threadId: string; to: string[] }>("/api/integrations?action=gmail-send", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
   jiraProjects: () => request<JiraProjectList>("/api/integrations?action=jira-projects"),
   jiraHandoff: (input: {
     sessionId: string;

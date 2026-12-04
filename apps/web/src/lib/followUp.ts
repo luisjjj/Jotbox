@@ -98,6 +98,12 @@ export function localFollowUp(session: Session, channel: FollowUpChannel, langua
   return { text, provider: "device" };
 }
 
+export function splitEmailDraft(text: string, fallbackSubject: string): { subject: string; body: string } {
+  const match = text.match(/^Subject:\s*(.+?)\r?\n\r?\n([\s\S]*)$/i);
+  if (!match) return { subject: fallbackSubject, body: text.trim() };
+  return { subject: match[1].trim() || fallbackSubject, body: match[2].trim() };
+}
+
 export async function draftFollowUp(input: {
   session: Session;
   channel: FollowUpChannel;

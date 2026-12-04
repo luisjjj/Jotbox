@@ -56,6 +56,10 @@
       "destination": "/api/integrations-callback"
     },
     {
+      "source": "/api/integrations/gmail/callback",
+      "destination": "/api/integrations-callback"
+    },
+    {
       "source": "/api/integrations/outlook/callback",
       "destination": "/api/integrations-callback"
     },

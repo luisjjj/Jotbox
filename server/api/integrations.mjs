@@ -14,18 +14,26 @@ import { token, tokenHash } from "./passwords.mjs";
  * never grants a JotBox session: the customer must already be signed in.
  */
 
-const PROVIDERS = ["google", "outlook", "jira"];
+const PROVIDERS = ["google", "gmail", "outlook", "jira"];
 const LABELS = {
   google: "Google Calendar",
+  gmail: "Gmail",
   outlook: "Microsoft Outlook",
   jira: "Jira",
 };
 const STATE_MINUTES = 10;
 const TOKEN_SKEW_MS = 60_000;
+const GMAIL_DAILY_LIMIT = 20;
 
 const providerSchema = z.enum(PROVIDERS);
 const connectSchema = z.object({ provider: providerSchema });
 const disconnectSchema = z.object({ provider: providerSchema });
+const gmailSendSchema = z.object({
+  sessionId: z.string().uuid(),
+  to: z.array(z.string().trim().toLowerCase().email().max(160)).min(1).max(5),
+  subject: z.string().trim().min(1).max(200),
+  text: z.string().trim().min(1).max(8_000),
+});
 const handoffSchema = z.object({
   sessionId: z.string().uuid(),
   actionIds: z.array(z.string().trim().min(1).max(120)).min(1).max(20),
@@ -113,6 +121,23 @@ function providerConfig(provider) {
       authParams: { access_type: "offline", prompt: "consent", include_granted_scopes: "true" },
     };
   }
+  if (provider === "gmail") {
+    const clientId = process.env.GOOGLE_CLIENT_ID?.trim() || "";
+    const clientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim() || "";
+    return {
+      provider,
+      label: LABELS.gmail,
+      clientId,
+      clientSecret,
+      configured: Boolean(clientId && clientSecret),
+      authorizeUrl: "https://accounts.google.com/o/oauth2/v2/auth",
+      tokenUrl: "https://oauth2.googleapis.com/token",
+      redirectUri: `${base}/api/integrations/gmail/callback`,
+      scopes: ["openid", "email", "profile", "https://www.googleapis.com/auth/gmail.send"],
+      tokenFormat: "form",
+      authParams: { access_type: "offline", prompt: "consent", include_granted_scopes: "true" },
+    };
+  }
   if (provider === "outlook") {
     const clientId = process.env.MICROSOFT_CLIENT_ID?.trim() || "";
     const clientSecret = process.env.MICROSOFT_CLIENT_SECRET?.trim() || "";
@@ -154,7 +179,9 @@ export function buildIntegrationAuthUrl(provider, state) {
     const hint =
       provider === "google"
         ? "GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET"
-        : provider === "outlook"
+        : provider === "gmail"
+          ? "GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET"
+          : provider === "outlook"
           ? "MICROSOFT_CLIENT_ID and MICROSOFT_CLIENT_SECRET"
           : "ATLASSIAN_CLIENT_ID and ATLASSIAN_CLIENT_SECRET";
     throw new HttpError(503, `${config.label} is not configured on this deployment. Add ${hint}.`);
@@ -223,7 +250,7 @@ async function jsonFetch(url, init, label, timeout = 15_000) {
 }
 
 async function profileFor(provider, accessToken, site) {
-  if (provider === "google") {
+  if (provider === "google" || provider === "gmail") {
     const data = await jsonFetch(
       "https://openidconnect.googleapis.com/v1/userinfo",
       { headers: { Authorization: `Bearer ${accessToken}` } },
@@ -457,6 +484,92 @@ async function outlookEvents(accessToken, start, end) {
     .filter((event) => Number.isFinite(event.start));
 }
 
+export function gmailRecipients(list = []) {
+  const seen = new Set();
+  const recipients = [];
+  for (const value of list) {
+    const email = String(value).trim().toLowerCase();
+    if (!email || seen.has(email)) continue;
+    seen.add(email);
+    recipients.push(email);
+  }
+  return recipients;
+}
+
+function mimeSubject(value) {
+  const subject = String(value).replace(/[\r\n]+/g, " ").trim();
+  if (/^[\x20-\x7e]*$/.test(subject)) return subject;
+  return `=?UTF-8?B?${Buffer.from(subject, "utf8").toString("base64")}?=`;
+}
+
+export function gmailRawMessage({ to, subject, text, date = new Date() }) {
+  const recipients = gmailRecipients(to);
+  const body = Buffer.from(String(text), "utf8")
+    .toString("base64")
+    .replace(/(.{76})/g, "$1\r\n");
+  return [
+    `To: ${recipients.join(", ")}`,
+    `Subject: ${mimeSubject(subject)}`,
+    `Date: ${date.toUTCString()}`,
+    `Message-ID: <${crypto.randomUUID()}@jotbox.online>`,
+    "MIME-Version: 1.0",
+    'Content-Type: text/plain; charset="UTF-8"',
+    "Content-Transfer-Encoding: base64",
+    "",
+    body,
+  ].join("\r\n");
+}
+
+async function sendGmail(userId, body) {
+  if (!(await isProUser(userId))) {
+    throw new HttpError(402, "Sending from Gmail is part of Pro.");
+  }
+  const row = await connectionFor(userId, "gmail");
+  const owns = await query("select 1 from captures where id = $1 and user_id = $2", [body.sessionId, userId]);
+  if (!owns.rows[0]) throw new HttpError(404, "That session could not be found.");
+  const recent = await query(
+    "select count(*)::int as count from integration_messages where user_id = $1 and created_at > now() - interval '24 hours'",
+    [userId],
+  );
+  if (Number(recent.rows[0]?.count || 0) >= GMAIL_DAILY_LIMIT) {
+    throw new HttpError(429, `You have sent ${GMAIL_DAILY_LIMIT} follow-ups in the last day. Try again tomorrow.`);
+  }
+
+  const accessToken = await accessTokenFor(row);
+  const recipients = gmailRecipients(body.to);
+  const raw = Buffer.from(
+    gmailRawMessage({ to: recipients, subject: body.subject, text: body.text }),
+    "utf8",
+  ).toString("base64url");
+  const response = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ raw }),
+    signal: AbortSignal.timeout(20_000),
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    const reason = data?.error?.message || `Gmail returned ${response.status}.`;
+    if (response.status === 401 || /insufficient|permission|scope|reauth|re-auth/i.test(reason)) {
+      await query(
+        "update integration_connections set metadata = metadata || '{\"needsReconnect\": true}'::jsonb where id = $1",
+        [row.id],
+      ).catch(() => undefined);
+      throw new HttpError(401, "Gmail needs to be reconnected before JotBox can send from it.");
+    }
+    throw new HttpError(502, `Gmail could not send that: ${reason}`);
+  }
+
+  const messageId = String(data?.id || "");
+  await query(
+    "insert into integration_messages (user_id, provider, session_id, message_id, recipients) values ($1, 'gmail', $2, $3, $4)",
+    [userId, body.sessionId, messageId, recipients],
+  ).catch((error) => {
+    console.warn("[jotbox-integrations] gmail send ledger failed", error?.message || error);
+  });
+  return { id: messageId, threadId: data?.threadId || "", to: recipients };
+}
+
 export async function integrationStatus(userId) {
   const [connections, pro] = await Promise.all([
     query(
@@ -489,7 +602,7 @@ export async function integrationStatus(userId) {
 
 async function connect(user, body) {
   if (!(await isProUser(user.id))) {
-    throw new HttpError(402, "Calendar and Jira connections are part of Pro.");
+    throw new HttpError(402, "Calendar, Gmail and Jira connections are part of Pro.");
   }
   if (!integrationEncryptionReady()) {
     throw new HttpError(503, "Integrations are not configured on this deployment yet.");
@@ -784,6 +897,17 @@ export async function handleIntegrations(req, res) {
   if (action === "calendar") {
     requireMethod(req, ["GET"]);
     sendJson(res, 200, await calendar(session.user.id, search));
+    return;
+  }
+
+  if (action === "gmail-send") {
+    requireMethod(req, ["POST"]);
+    assertSameOrigin(req);
+    const parsed = gmailSendSchema.safeParse(await readJson(req, 50_000));
+    if (!parsed.success) {
+      throw new HttpError(400, parsed.error.issues[0]?.message || "Add a recipient and a message.");
+    }
+    sendJson(res, 200, await sendGmail(session.user.id, parsed.data));
     return;
   }
 
