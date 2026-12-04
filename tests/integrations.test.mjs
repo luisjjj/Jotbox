@@ -4,6 +4,8 @@ import {
   buildIntegrationAuthUrl,
   decryptIntegrationSecret,
   encryptIntegrationSecret,
+  gmailRawMessage,
+  gmailRecipients,
   integrationEncryptionReady,
   jiraIssuePayload,
 } from "../server/api/integrations.mjs";
@@ -73,6 +75,48 @@ test("unconfigured providers fail with a setup message", () => {
 
   assert.throws(() => buildIntegrationAuthUrl("jira", "state"), /not configured/);
   assert.throws(() => buildIntegrationAuthUrl("outlook", "state"), /not configured/);
+});
+
+test("Gmail auth adds the send scope and its own callback", () => {
+  process.env.JOTBOX_PUBLIC_URL = "https://example.test";
+  process.env.GOOGLE_CLIENT_ID = "google-client";
+  process.env.GOOGLE_CLIENT_SECRET = "google-secret";
+
+  const url = new URL(buildIntegrationAuthUrl("gmail", "state-9"));
+  assert.equal(url.searchParams.get("redirect_uri"), "https://example.test/api/integrations/gmail/callback");
+  assert.match(url.searchParams.get("scope") || "", /gmail\.send/);
+  assert.doesNotMatch(url.searchParams.get("scope") || "", /calendar|gmail\.readonly/);
+  assert.equal(url.searchParams.get("access_type"), "offline");
+});
+
+test("Gmail recipients are lower-cased, de-duplicated, and trimmed", () => {
+  assert.deepEqual(
+    gmailRecipients(["Ada@Example.com", " ada@example.com ", "", "tunde@example.com"]),
+    ["ada@example.com", "tunde@example.com"],
+  );
+});
+
+test("a Gmail message carries a safe subject and a base64 body", () => {
+  const raw = gmailRawMessage({
+    to: ["Ada@Example.com", "ada@example.com"],
+    subject: "Recap: Kickoff\nBcc: someone@example.com",
+    text: "Hello\n\nNext steps: ship it.",
+    date: new Date("2026-12-04T09:00:00Z"),
+  });
+
+  assert.match(raw, /^To: ada@example\.com\r\n/);
+  assert.match(raw, /\r\nSubject: Recap: Kickoff Bcc: someone@example\.com\r\n/);
+  assert.doesNotMatch(raw, /\nBcc:/);
+  assert.match(raw, /\r\nMIME-Version: 1\.0\r\n/);
+  assert.match(raw, /Content-Transfer-Encoding: base64/);
+
+  const body = raw.slice(raw.indexOf("\r\n\r\n") + 4).replace(/\r\n/g, "");
+  assert.equal(Buffer.from(body, "base64").toString("utf8"), "Hello\n\nNext steps: ship it.");
+});
+
+test("a non-ASCII Gmail subject is encoded", () => {
+  const raw = gmailRawMessage({ to: ["ada@example.com"], subject: "Nkọcha recap", text: "Body" });
+  assert.match(raw, /Subject: =\?UTF-8\?B\?/);
 });
 
 test("Jira issues use ADF and carry the action, owner, and session context", () => {

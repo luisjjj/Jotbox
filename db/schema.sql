@@ -771,3 +771,22 @@ alter table billing_checkouts add column if not exists pack_key text;
 insert into schema_migrations (version)
 values ('018_payg_minutes')
 on conflict (version) do nothing;
+
+-- Follow-up emails sent through a connected Gmail. One row per send doubles as
+-- the daily rate limit ledger, so a borrowed session cannot turn Gmail into a
+-- relay for someone else's mail.
+create table if not exists integration_messages (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references users(id) on delete cascade,
+  provider text not null default 'gmail' check (provider in ('gmail')),
+  session_id uuid references captures(id) on delete set null,
+  message_id text not null default '',
+  recipients text[] not null default '{}',
+  created_at timestamptz not null default now()
+);
+
+create index if not exists integration_messages_user_idx on integration_messages (user_id, created_at desc);
+
+insert into schema_migrations (version)
+values ('019_gmail_followups')
+on conflict (version) do nothing;

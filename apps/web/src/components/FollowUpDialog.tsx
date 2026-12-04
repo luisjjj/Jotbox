@@ -9,10 +9,11 @@ import {
   LANGUAGE_LABEL,
   draftFollowUp,
   localFollowUp,
+  splitEmailDraft,
   type FollowUpChannel,
   type FollowUpLanguage,
 } from "@/lib/followUp";
-import { ApiError } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import posthog, { posthogEnabled } from "@/lib/posthog";
 import { ensurePro, usePlan } from "@/lib/usageStore";
 import type { Session } from "@/lib/types";
@@ -36,13 +37,35 @@ export function FollowUpDialog({
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [paywall, setPaywall] = useState(false);
+  const [recipients, setRecipients] = useState("");
+  const [gmailReady, setGmailReady] = useState(false);
+  const [sending, setSending] = useState(false);
   const { pro, loaded: planLoaded } = usePlan();
   const proUi = pro || !planLoaded;
 
   useEffect(() => {
     if (!open) return;
     setChannel(initialChannel);
+    setRecipients("");
   }, [open, initialChannel]);
+
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    api
+      .integrations()
+      .then((status) => {
+        if (!active) return;
+        const gmail = status.providers.find((provider) => provider.provider === "gmail");
+        setGmailReady(Boolean(gmail?.connected && !gmail.needsReconnect));
+      })
+      .catch(() => {
+        if (active) setGmailReady(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -80,12 +103,42 @@ export function FollowUpDialog({
     }
   };
 
-  const send = () => {
+  const parsedRecipients = recipients
+    .split(/[\s,;]+/)
+    .map((value) => value.trim())
+    .filter(Boolean);
+  const validRecipients = parsedRecipients.filter((value) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(value));
+  const recipientsOkay = parsedRecipients.length > 0 && validRecipients.length === parsedRecipients.length;
+
+  const send = async () => {
     if (!text.trim()) return;
     if (posthogEnabled) posthog.capture("follow_up_sent", { channel, language });
     if (channel === "email") {
-      const subject = encodeURIComponent(`${session.title}: recap`);
-      window.location.href = `mailto:?subject=${subject}&body=${encodeURIComponent(text)}`;
+      const { subject, body } = splitEmailDraft(text, `${session.title}: recap`);
+      if (gmailReady) {
+        if (!recipientsOkay) {
+          toast.error("Add a valid email address for each recipient.");
+          return;
+        }
+        setSending(true);
+        try {
+          await api.sendFollowUpEmail({
+            sessionId: session.id,
+            to: validRecipients.slice(0, 5),
+            subject,
+            text: body,
+          });
+          toast.success("Sent from your Gmail");
+          onClose();
+        } catch (error) {
+          if (error instanceof ApiError && error.status === 402) setPaywall(true);
+          else toast.error(error instanceof Error ? error.message : "Gmail could not send that.");
+        } finally {
+          setSending(false);
+        }
+        return;
+      }
+      window.location.href = `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
       return;
     }
     window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, "_blank", "noopener");
@@ -137,6 +190,39 @@ export function FollowUpDialog({
           aria-label="Follow-up draft"
         />
 
+        {channel === "email" && (
+          <div>
+            <label
+              className="mb-1.5 block text-[12.5px] font-medium text-soft"
+              htmlFor="follow-up-recipients"
+            >
+              Send to
+            </label>
+            <input
+              id="follow-up-recipients"
+              className="field"
+              value={recipients}
+              onChange={(event) => setRecipients(event.target.value)}
+              placeholder="ada@example.com, tunde@example.com"
+              autoComplete="off"
+              spellCheck={false}
+            />
+            <p className="mt-1.5 text-[12px] leading-4 text-faint">
+              {gmailReady ? (
+                "Sent from your connected Gmail. Up to five addresses."
+              ) : (
+                <>
+                  To send straight from Gmail, connect it in{" "}
+                  <a className="underline decoration-line underline-offset-2" href="/account">
+                    Account
+                  </a>
+                  . For now this opens your mail app.
+                </>
+              )}
+            </p>
+          </div>
+        )}
+
         <div className="flex flex-wrap items-center justify-between gap-2">
           <button
             type="button"
@@ -162,11 +248,17 @@ export function FollowUpDialog({
             <button
               type="button"
               className="btn btn-primary btn-sm"
-              onClick={send}
-              disabled={!text.trim()}
+              onClick={() => void send()}
+              disabled={!text.trim() || sending || (channel === "email" && gmailReady && !recipientsOkay)}
             >
-              {channel === "email" ? <Mail className="h-3.5 w-3.5" /> : <Send className="h-3.5 w-3.5" />}
-              {channel === "email" ? "Open email" : channel === "whatsapp" ? "Open WhatsApp" : "Share recap"}
+              {sending ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : channel === "email" ? (
+                <Mail className="h-3.5 w-3.5" />
+              ) : (
+                <Send className="h-3.5 w-3.5" />
+              )}
+              {channel === "email" ? (gmailReady ? "Send with Gmail" : "Open email") : channel === "whatsapp" ? "Open WhatsApp" : "Share recap"}
             </button>
           </div>
         </div>

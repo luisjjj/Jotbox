@@ -230,9 +230,9 @@ The command stores only a hash of the token, prints the link once, and emails it
 
 The link opens `/enterprise/onboarding/:token`, a page that is not linked anywhere in the frontend and is marked `noindex` with `no-referrer`. It shows the agreed seats and price, six walkthrough steps with saved checklist state, and host talk tracks. It does not grant a session: the customer still signs in or creates an account before finishing, and the finished state records who accepted. Expired or revoked links return a generic 404.
 
-### Connected apps (Google Calendar, Outlook, Jira)
+### Connected apps (Google Calendar, Gmail, Outlook, Jira)
 
-Pro accounts can connect a calendar and Jira from `/account`. Calendar events show in the Next up card on the home screen, with a one-click start that prefills the capture title. Session action items can be sent to a Jira project, one ticket per action, with an optional note and a link back to the session.
+Pro accounts can connect a calendar, Gmail and Jira from `/account`. Calendar events show in the Next up card on the home screen, with a one-click start that prefills the capture title. With Gmail connected, the follow-up composer sends the email from the person's own inbox instead of opening a mail app. Session action items can be sent to a Jira project, one ticket per action, with an optional note and a link back to the session.
 
 ```env
 # 32 bytes, base64 or hex. Encrypts stored OAuth tokens with AES-256-GCM.
@@ -253,15 +253,33 @@ Generate the encryption key with `node -e "console.log(require('crypto').randomB
 
 Register these redirect URIs with each provider, using your deployment origin:
 
-- Google: `https://your-domain/api/integrations/google/callback`
+- Google Calendar: `https://your-domain/api/integrations/google/callback`
+- Gmail: `https://your-domain/api/integrations/gmail/callback`
 - Microsoft: `https://your-domain/api/integrations/outlook/callback`
 - Atlassian: `https://your-domain/api/integrations/jira/callback`
 
-JotBox requests `calendar.readonly` from Google, `Calendars.Read` and `offline_access` from Microsoft, and `read:jira-work write:jira-work read:me offline_access` from Atlassian. Connections use the OAuth authorization code flow with a single-use hashed state that expires after 10 minutes. Access and refresh tokens are encrypted before they reach Postgres, refresh happens shortly before expiry, and a failed refresh marks the row so the UI asks the user to reconnect. Disconnecting deletes the stored tokens.
+JotBox requests `calendar.readonly` for Google Calendar, `gmail.send` for Gmail, `Calendars.Read` and `offline_access` from Microsoft, and `read:jira-work write:jira-work read:me offline_access` from Atlassian. Connections use the OAuth authorization code flow with a single-use hashed state that expires after 10 minutes. Access and refresh tokens are encrypted before they reach Postgres, refresh happens shortly before expiry, and a failed refresh marks the row so the UI asks the user to reconnect. Disconnecting deletes the stored tokens.
+
+### Getting Google keys
+
+One Google Cloud OAuth client serves sign-in, Calendar and Gmail. Open [Google Cloud Console](https://console.cloud.google.com/) and:
+
+1. Pick or create the project, then open **APIs & Services → Library** and enable **Google Calendar API** and **Gmail API**.
+2. Open **APIs & Services → OAuth consent screen**. Choose **External**, fill the app name, support email and developer email. Under **Scopes**, add `.../auth/calendar.readonly` and `.../auth/gmail.send`. While the app is in **Testing**, add every Google address that may connect under **Test users** (100 limit).
+3. Open **APIs & Services → Credentials → Create credentials → OAuth client ID → Web application**. Add these **Authorized redirect URIs** for each origin you use, for example `https://www.jotbox.online`:
+   - `https://www.jotbox.online/api/auth/google/callback`
+   - `https://www.jotbox.online/api/integrations/google/callback`
+   - `https://www.jotbox.online/api/integrations/gmail/callback`
+   - the same three on `http://localhost:5173` for local work
+4. Copy the **Client ID** and **Client secret** into `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
+5. Generate `INTEGRATIONS_ENCRYPTION_KEY` with `node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"` and keep it stable, because changing it makes every saved connection unreadable.
+6. Add all three to Vercel for Production and Preview (`vercel env add GOOGLE_CLIENT_ID production`, and so on), then redeploy.
+
+`gmail.send` is a **restricted** scope. In Testing mode only the listed test users can connect, and Google expires refresh tokens after 7 days for external apps. Shipping Gmail to the public needs Google verification plus a CASA security assessment; until that is approved, expect to reconnect weekly and keep the user list small. Calendar's `calendar.readonly` is sensitive but does not need CASA.
 
 Handoffs are idempotent: `integration_handoffs` is unique on `(user_id, provider, session_id, action_id)`, so sending the same action twice returns the existing key instead of creating a duplicate ticket. A partial failure keeps the successful tickets and reports the rest.
 
-Run `npm run db:migrate` to create the `integration_oauth_states`, `integration_connections`, and `integration_handoffs` tables (migration 009). The server code lives in [`server/api/integrations.mjs`](server/api/integrations.mjs).
+Run `npm run db:migrate` to create the `integration_oauth_states`, `integration_connections`, `integration_handoffs` and `integration_messages` tables (migrations 009 and 019). The server code lives in [`server/api/integrations.mjs`](server/api/integrations.mjs).
 
 ### Product analytics (PostHog)
 

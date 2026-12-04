@@ -18,6 +18,10 @@ const PROVIDER_META: Record<
     blurb: "See your next meetings, then start notes in one tap.",
     Icon: CalendarDays,
   },
+  gmail: {
+    blurb: "Send the follow-up from your own inbox, not a mail app.",
+    Icon: Mail,
+  },
   outlook: {
     blurb: "Pull meeting times from your Microsoft work calendar.",
     Icon: Mail,
@@ -30,6 +34,7 @@ const PROVIDER_META: Record<
 
 const PROVIDER_LABELS: Record<IntegrationProvider, string> = {
   google: "Google Calendar",
+  gmail: "Gmail",
   outlook: "Microsoft Outlook",
   jira: "Jira",
 };
@@ -142,7 +147,7 @@ export function IntegrationsCard() {
           <div>
             <h2 className="text-[16px] font-semibold tracking-[-0.02em] text-ink">Connected apps</h2>
             <p className="mt-1 max-w-[52ch] text-[13.5px] leading-5 text-muted">
-              Connect your calendar to see what is next, and Jira to turn action items into tickets. You can disconnect any time.
+              Connect your calendar to see what is next, Gmail to send follow-ups from your own inbox, and Jira to turn action items into tickets. You can disconnect any time.
             </p>
           </div>
           {planLocked && (
@@ -238,12 +243,12 @@ export function IntegrationsCard() {
 
         <p className="mt-3 flex items-start gap-1.5 text-[12px] leading-4 text-faint">
           <ShieldCheck className="mt-px h-3 w-3 flex-none" />
-          Access tokens are encrypted at rest. JotBox only reads meeting times and creates the Jira tickets you pick.
+          Access tokens are encrypted at rest. JotBox only reads meeting times, sends the follow-ups you approve, and creates the Jira tickets you pick.
         </p>
 
         {planLocked && (
           <p className="mt-2 text-[12.5px] text-faint">
-            Calendar and Jira connections are part of Pro.
+            Calendar, Gmail and Jira connections are part of Pro.
           </p>
         )}
       </section>

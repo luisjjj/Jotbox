@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { localFollowUp } from "./followUp";
+import { localFollowUp, splitEmailDraft } from "./followUp";
 import { localAnswer } from "./sessionAsk";
 import { expiredAudio } from "./retention";
 import { noticeText } from "./listeningNotice";
@@ -77,6 +77,19 @@ describe("session helpers", () => {
     expect(speakerLabels(lines)).toEqual(["Speaker 1", "Speaker 2"]);
     expect(renameSpeaker(lines, "Speaker 1", "Ada")[0].speaker).toBe("Ada");
     expect(renameSpeaker(lines, "Speaker 1", "Ada")[1].speaker).toBe("Speaker 2");
+  });
+});
+
+describe("email follow-up", () => {
+  it("splits the subject line out for Gmail and mail apps", () => {
+    expect(splitEmailDraft("Subject: Recap: Kickoff\n\nHello,\n\nNext steps.", "fallback")).toEqual({
+      subject: "Recap: Kickoff",
+      body: "Hello,\n\nNext steps.",
+    });
+  });
+
+  it("keeps the whole draft as the body when there is no subject line", () => {
+    expect(splitEmailDraft("Hello there", "fallback")).toEqual({ subject: "fallback", body: "Hello there" });
   });
 });
 
