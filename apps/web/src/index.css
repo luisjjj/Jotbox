@@ -45,6 +45,14 @@
   --rec-soft: #fceceb;
   --rec-line: #f0c9c4;
   --highlight: #f5ecd7;
+  --dashboard-sage: #e7efe8;
+  --dashboard-sage-strong: #dce8dc;
+  --dashboard-gold: #f2ead9;
+  --dashboard-blue: #e7edef;
+  --dashboard-peach: #f3e7df;
+  --dashboard-bar: #b8d0be;
+  --dashboard-deep: #16483a;
+  --dashboard-deep-ink: #f7faf5;
   --brand-mark: #16483a;
   --brand-mark-ink: #f7faf5;
   --shadow-sm: 0 1px 2px rgba(24, 28, 24, 0.04);
@@ -72,6 +80,14 @@
   --rec-soft: #331d1a;
   --rec-line: #5d2c28;
   --highlight: #3a3321;
+  --dashboard-sage: #22322a;
+  --dashboard-sage-strong: #293b30;
+  --dashboard-gold: #373124;
+  --dashboard-blue: #263238;
+  --dashboard-peach: #382b26;
+  --dashboard-bar: #4d6f5b;
+  --dashboard-deep: #223b31;
+  --dashboard-deep-ink: #f2f1ea;
   --brand-mark: #2f6b55;
   --brand-mark-ink: #f7faf5;
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
@@ -346,6 +362,115 @@
     background: var(--raised-2);
     border: 1px solid var(--line);
     border-radius: 1.1rem;
+  }
+
+  .dashboard-hero {
+    overflow: hidden;
+    border: 1px solid color-mix(in srgb, var(--accent) 8%, transparent);
+    border-radius: 1.75rem;
+    background: var(--dashboard-sage);
+  }
+
+  .dashboard-hero-art {
+    min-height: 13.5rem;
+    color: var(--accent);
+  }
+
+  .dashboard-quiet-stat {
+    min-width: 3.25rem;
+  }
+
+  .dashboard-note-card {
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: 1.35rem;
+    background: var(--raised);
+    box-shadow: var(--shadow-sm);
+    transition:
+      border-color 0.2s ease,
+      box-shadow 0.25s ease,
+      transform 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .dashboard-note-card:hover {
+    transform: translateY(-2px);
+    border-color: var(--line-strong);
+    box-shadow: var(--shadow-md);
+  }
+
+  .dashboard-note-card:focus-visible,
+  .dashboard-feature-card:focus-visible,
+  .dashboard-capture-tile:focus-visible {
+    outline: 2px solid var(--brass);
+    outline-offset: 3px;
+  }
+
+  .dashboard-note-cover {
+    overflow: hidden;
+    color: var(--accent);
+  }
+
+  .dashboard-note-cover--meeting {
+    background: var(--dashboard-blue);
+  }
+
+  .dashboard-note-cover--seminar {
+    background: var(--dashboard-gold);
+  }
+
+  .dashboard-note-cover--lecture {
+    background: var(--dashboard-sage);
+  }
+
+  .dashboard-note-cover--voice {
+    background: var(--dashboard-peach);
+  }
+
+  .dashboard-feature-card {
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: 1.65rem;
+    background: var(--raised);
+    box-shadow: var(--shadow-sm);
+  }
+
+  .dashboard-capture-tile {
+    border-radius: 1.65rem;
+    background: var(--dashboard-deep);
+    color: var(--dashboard-deep-ink);
+  }
+
+  .dashboard-bar-track {
+    display: flex;
+    width: 100%;
+    max-width: 0.6875rem;
+    height: 3rem;
+    align-items: flex-end;
+    overflow: hidden;
+    border-radius: 999px;
+    background: var(--line);
+  }
+
+  .dashboard-bar-fill {
+    width: 100%;
+    border-radius: inherit;
+    background: var(--dashboard-bar);
+    transition: height 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .dashboard-bar-fill--today {
+    background: var(--accent);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .dashboard-note-card,
+    .dashboard-bar-fill {
+      transition: none;
+    }
+
+    .dashboard-note-card:hover {
+      transform: none;
+    }
   }
 
   .chip {
