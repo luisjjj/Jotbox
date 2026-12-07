@@ -1,0 +1,19 @@
+app = "jotbox-diarizer"
+primary_region = "fra"
+
+[build]
+  dockerfile = "worker/diarizer/Dockerfile"
+
+[[vm]]
+  size = "shared-cpu-2x"
+  memory = "2gb"
+
+[[mounts]]
+  source = "diarizer_models"
+  destination = "/models"
+  initial_size = "1gb"
+
+[env]
+  HF_HOME = "/models"
+  WORKER_POLL_SECONDS = "10"
+  WORKER_HEARTBEAT_SECONDS = "60"

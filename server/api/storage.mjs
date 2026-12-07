@@ -180,6 +180,38 @@ export async function getAudio(objectKey) {
   };
 }
 
+/**
+ * Intermediate artifacts (words, diarization turns) share the bucket with the
+ * audio but stay out of the audio prefix so retention sweeps never touch them.
+ */
+export function artifactKeyFor(userId, captureId, name) {
+  return `artifacts/${userId}/${captureId}.${name}.json`;
+}
+
+export async function putArtifact(objectKey, value) {
+  const body = Buffer.from(JSON.stringify(value));
+  const { response } = await signedRequest("PUT", objectKey, {
+    body,
+    contentType: "application/json",
+  });
+  if (!response.ok) {
+    const detail = await response.text().catch(() => "");
+    throw Object.assign(new Error(`Artifact upload failed (${response.status}).`), {
+      status: 502,
+      detail: detail.slice(0, 300),
+    });
+  }
+  return { key: objectKey, bytes: body.length };
+}
+
+export async function getArtifact(objectKey) {
+  const { response } = await signedRequest("GET", objectKey);
+  if (!response.ok) {
+    throw Object.assign(new Error(`Artifact download failed (${response.status}).`), { status: 502 });
+  }
+  return JSON.parse(await response.text());
+}
+
 /** Confirms a browser upload landed, without pulling the bytes back. */
 export async function headAudio(objectKey) {
   const { response } = await signedRequest("HEAD", objectKey);

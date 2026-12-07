@@ -552,7 +552,7 @@ create table if not exists ai_jobs (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references users(id) on delete cascade,
   capture_id uuid not null,
-  kind text not null default 'notes' check (kind in ('notes')),
+  kind text not null default 'notes' check (kind in ('notes', 'refine')),
   status text not null default 'queued' check (status in ('queued', 'running', 'done', 'failed')),
   attempt integer not null default 0,
   payload jsonb not null default '{}'::jsonb,
@@ -566,6 +566,12 @@ create table if not exists ai_jobs (
 
 create index if not exists ai_jobs_queue_idx on ai_jobs (status, created_at);
 create index if not exists ai_jobs_user_created_idx on ai_jobs (user_id, created_at desc);
+
+-- Refinement jobs run on the external diarizer, not inside the Vercel runner.
+alter table ai_jobs drop constraint if exists ai_jobs_kind_check;
+alter table ai_jobs add constraint ai_jobs_kind_check check (kind in ('notes', 'refine'));
+create unique index if not exists ai_jobs_refine_capture_idx
+  on ai_jobs (capture_id) where kind = 'refine';
 
 alter table captures add column if not exists audio_key text;
 alter table captures add column if not exists audio_content_type text;
