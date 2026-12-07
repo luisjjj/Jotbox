@@ -49,9 +49,16 @@ def main() -> None:
     torch.set_num_threads(args.threads)
 
     try:
-        pipeline = Pipeline.from_pretrained(MODEL, use_auth_token=args.token)
-    except TypeError:
-        pipeline = Pipeline.from_pretrained(MODEL, token=args.token)
+        try:
+            pipeline = Pipeline.from_pretrained(MODEL, use_auth_token=args.token)
+        except TypeError:
+            pipeline = Pipeline.from_pretrained(MODEL, token=args.token)
+    except Exception as error:
+        sys.exit(
+            f"Could not load {MODEL}: {error}\n"
+            "Accept the terms for pyannote/speaker-diarization-3.1 and "
+            "pyannote/segmentation-3.0, and check the token has read access."
+        )
     if pipeline is None:
         sys.exit(
             "Could not load the pipeline. Accept the terms for "
