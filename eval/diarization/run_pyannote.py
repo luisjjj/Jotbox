@@ -42,17 +42,28 @@ def main() -> None:
 
     out = Path(args.out) if args.out else audio.with_suffix("")
     out.parent.mkdir(parents=True, exist_ok=True)
+    rttm_path = Path(f"{out}.rttm")
+    json_path = Path(f"{out}.json")
 
     import torch
+
+    # Torch 2.6+ defaults torch.load to weights_only=True; pyannote 3.4
+    # checkpoints still need the old default. Lightning passes None through.
+    _torch_load = torch.load
+
+    def _load(*load_args, **load_kwargs):
+        if load_kwargs.get("weights_only") is None:
+            load_kwargs["weights_only"] = False
+        return _torch_load(*load_args, **load_kwargs)
+
+    torch.load = _load
+
     from pyannote.audio import Pipeline
 
     torch.set_num_threads(args.threads)
 
     try:
-        try:
-            pipeline = Pipeline.from_pretrained(MODEL, use_auth_token=args.token)
-        except TypeError:
-            pipeline = Pipeline.from_pretrained(MODEL, token=args.token)
+        pipeline = Pipeline.from_pretrained(MODEL, use_auth_token=args.token)
     except Exception as error:
         sys.exit(
             f"Could not load {MODEL}: {error}\n"
@@ -89,7 +100,7 @@ def main() -> None:
     turns.sort(key=lambda turn: (turn["start"], turn["end"]))
 
     stem = audio.stem
-    with out.with_suffix(".rttm").open("w", encoding="utf-8") as handle:
+    with rttm_path.open("w", encoding="utf-8") as handle:
         for turn in turns:
             duration = turn["end"] - turn["start"]
             handle.write(
@@ -108,11 +119,11 @@ def main() -> None:
         "speechSec": round(sum(t["end"] - t["start"] for t in turns), 3),
         "turns": turns,
     }
-    out.with_suffix(".json").write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    json_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
 
     print(
         f"{stem}: {len(speakers)} speakers, {len(turns)} turns, "
-        f"{payload['speechSec']}s speech in {elapsed:.1f}s -> {out.with_suffix('.json')}"
+        f"{payload['speechSec']}s speech in {elapsed:.1f}s -> {json_path}"
     )
 
 
