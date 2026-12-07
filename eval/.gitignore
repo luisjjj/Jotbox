@@ -1,6 +1,8 @@
 # Local Python environment, downloads and generated reports.
 .venv/
+.venv-diar/
 .cache/
 results/
+diarization/out/
 __pycache__/
 *.pyc
