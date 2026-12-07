@@ -1,0 +1,19 @@
+# Keep the build context small: the worker image copies three files.
+
+.git
+.github
+video
+.shots
+node_modules
+**/node_modules
+**/.next
+**/dist
+**/__pycache__
+**/*.pyc
+eval/.venv
+eval/.venv-diar
+eval/diarization/out
+eval/results
+.env
+.env.*
+apps/desktop/releases

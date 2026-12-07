@@ -5,7 +5,8 @@ import { requireSession } from "./auth.mjs";
 import { planForUser } from "./billing.mjs";
 import { glossaryForUser } from "./org-glossary.mjs";
 import { query } from "./pg.mjs";
-import { audioKeyFor, getAudio, presignAudio } from "./storage.mjs";
+import { audioKeyFor, artifactKeyFor, getArtifact, getAudio, presignAudio, putArtifact, storageConfigured } from "./storage.mjs";
+import { refineLines, transcriptUnchanged } from "./refine.mjs";
 import { HttpError, assertSameOrigin, publicOrigin, readJson, requireMethod, sendJson } from "./http.mjs";
 
 /**
@@ -193,7 +194,7 @@ async function watchJob(res, { origin, jobId, wakeAt, hop }) {
 export async function createJob({ userId, captureId, payload, origin = null }) {
   const active = await query(
     `select * from ai_jobs
-      where user_id = $1 and capture_id = $2 and status in ('queued', 'running')
+      where user_id = $1 and capture_id = $2 and kind = 'notes' and status in ('queued', 'running')
       order by created_at desc
       limit 1`,
     [userId, captureId],
@@ -252,6 +253,38 @@ async function claim(jobId) {
 async function current(jobId) {
   const result = await query("select * from ai_jobs where id = $1", [jobId]);
   return result.rows[0] ?? null;
+}
+
+/**
+ * Hands a finished meeting to the external diarizer. The words travel through
+ * storage rather than the job row so polling clients never download them, and
+ * the partial unique index keeps one refinement per capture.
+ */
+export async function queueRefineJob({ userId, captureId, payload }) {
+  const inserted = await query(
+    `insert into ai_jobs (user_id, capture_id, kind, payload)
+     values ($1, $2, 'refine', $3::jsonb)
+     on conflict (capture_id) where kind = 'refine' do nothing
+     returning id`,
+    [userId, captureId, JSON.stringify(payload)],
+  );
+  if (inserted.rows[0]) return inserted.rows[0].id;
+  const existing = await query(
+    "select id from ai_jobs where capture_id = $1 and kind = 'refine' limit 1",
+    [captureId],
+  );
+  return existing.rows[0]?.id ?? null;
+}
+
+async function finishRefine(jobId, status, { result = null, error = null } = {}) {
+  const saved = await query(
+    `update ai_jobs
+        set status = $2, result = $3::jsonb, error = $4, finished_at = now(), updated_at = now()
+      where id = $1
+      returning *`,
+    [jobId, status, result ? JSON.stringify(result) : null, error ? String(error).slice(0, 1_000) : null],
+  );
+  return jobView(saved.rows[0]);
 }
 
 export async function runJob(jobId, { origin = null, hop = 0 } = {}) {
@@ -326,6 +359,42 @@ export async function runJob(jobId, { origin = null, hop = 0 } = {}) {
         ],
       );
 
+      // Meeting transcripts get a speaker pass on the external diarizer. It
+      // only needs the audio key and the words, which stay in storage so job
+      // polls never carry them. A failure here never fails the notes.
+      if (payload.kind === "meeting" && transcription.words?.length && storageConfigured()) {
+        try {
+          const wordsKey = artifactKeyFor(job.user_id, job.capture_id, "words");
+          const turnsKey = artifactKeyFor(job.user_id, job.capture_id, "turns");
+          await putArtifact(wordsKey, {
+            words: transcription.words.map((word) => ({
+              text: word.text,
+              start: word.start,
+              end: word.end,
+              speaker: word.speaker,
+            })),
+          });
+          await queueRefineJob({
+            userId: job.user_id,
+            captureId: job.capture_id,
+            payload: {
+              audioKey: payload.audioKey,
+              contentType: payload.contentType,
+              durationSec: payload.durationSec ?? 0,
+              wordsKey,
+              turnsKey,
+              sourceJobId: job.id,
+            },
+          });
+        } catch (error) {
+          console.warn(
+            "[jotbox-jobs] refine queue skipped",
+            job.id,
+            error instanceof Error ? error.message : error,
+          );
+        }
+      }
+
       // A two hour file can spend most of the invocation on speech. Queue the
       // job again so the next invocation writes the notes with a full time
       // budget, reusing the words that just landed instead of transcribing
@@ -378,6 +447,98 @@ export async function runJob(jobId, { origin = null, hop = 0 } = {}) {
   }
 }
 
+/**
+ * Called by the external diarizer with a signed dispatch token once it has
+ * uploaded the turns. Writes the refined speakers into the saved capture only
+ * when the transcript still matches the job that produced it, so edits and
+ * names applied in the app are never overwritten.
+ */
+export async function applyRefineJob(jobId) {
+  const claimed = await query(
+    `update ai_jobs
+        set status = 'running', started_at = coalesce(started_at, now()), updated_at = now()
+      where id = $1 and kind = 'refine' and status in ('queued', 'running')
+      returning *`,
+    [jobId],
+  );
+  const job = claimed.rows[0] ?? (await current(jobId));
+  if (!job || job.kind !== "refine") throw new HttpError(404, "That speaker pass was not found.");
+  if (job.status === "done" || job.status === "failed") return jobView(job);
+
+  try {
+    const payload = job.payload || {};
+    if (!payload.wordsKey || !payload.turnsKey || !payload.sourceJobId) {
+      throw new Error("The speaker pass is missing its inputs.");
+    }
+    const [source, wordsArtifact, turnsArtifact, capture] = await Promise.all([
+      current(payload.sourceJobId),
+      getArtifact(payload.wordsKey),
+      getArtifact(payload.turnsKey),
+      query("select transcript from captures where id = $1 and user_id = $2", [
+        job.capture_id,
+        job.user_id,
+      ]),
+    ]);
+    const original = source?.result?.lines;
+    if (!Array.isArray(original) || !original.length) throw new Error("The original transcript is gone.");
+    if (!capture.rowCount) throw new Error("The session was deleted.");
+    const saved = Array.isArray(capture.rows[0].transcript) ? capture.rows[0].transcript : [];
+
+    if (!transcriptUnchanged(saved, original)) {
+      if (!saved.length) {
+        // A short meeting can finish diarization before the app saves its
+        // transcript. Requeue instead of discarding the refined speakers; the
+        // worker reuses the uploaded turns and skips a second diarization.
+        const requeued = await query(
+          `update ai_jobs
+              set status = 'queued', error = 'Waiting for the session to save its transcript.',
+                  updated_at = now() + interval '2 minutes'
+            where id = $1
+            returning *`,
+          [job.id],
+        );
+        return jobView(requeued.rows[0] ?? job);
+      }
+      return finishRefine(job.id, "done", {
+        result: {
+          stage: "speakers",
+          refined: false,
+          skipped: "transcript-edited",
+        },
+      });
+    }
+
+    const refined = refineLines({
+      lines: original,
+      words: Array.isArray(wordsArtifact?.words) ? wordsArtifact.words : [],
+      turns: Array.isArray(turnsArtifact?.turns) ? turnsArtifact.turns : [],
+    });
+    if (refined.skipped) {
+      return finishRefine(job.id, "done", {
+        result: { stage: "speakers", refined: false, skipped: refined.skipped },
+      });
+    }
+
+    await query("update captures set transcript = $2::jsonb, updated_at = now() where id = $1", [
+      job.capture_id,
+      JSON.stringify(refined.lines),
+    ]);
+    return finishRefine(job.id, "done", {
+      result: {
+        stage: "speakers",
+        refined: true,
+        changedLines: refined.changed,
+        speakerCount: refined.speakerCount,
+        mapping: refined.mapping,
+      },
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "The speaker pass failed.";
+    console.warn("[jotbox-jobs] refine apply failed", jobId, message);
+    return finishRefine(job.id, "failed", { error: message });
+  }
+}
+
 export async function getJob({ userId, id, origin = null }) {
   const row = await current(id);
   if (!row || row.user_id !== userId) return null;
@@ -403,7 +564,7 @@ export async function getJob({ userId, id, origin = null }) {
 export async function getJobForCapture({ userId, captureId }) {
   const result = await query(
     `select * from ai_jobs
-      where user_id = $1 and capture_id = $2
+      where user_id = $1 and capture_id = $2 and kind = 'notes'
       order by created_at desc
       limit 1`,
     [userId, captureId],
@@ -412,10 +573,12 @@ export async function getJobForCapture({ userId, captureId }) {
 }
 
 export async function sweepJobs() {
+  // The external diarizer heartbeats `updated_at` while it works, so a slow
+  // meeting is not mistaken for an abandoned job.
   const result = await query(
     `update ai_jobs
         set status = 'failed', error = 'The job was abandoned before it finished.', finished_at = now(), updated_at = now()
-      where status = 'running' and started_at < now() - interval '2 hours'`,
+      where status = 'running' and updated_at < now() - interval '2 hours'`,
   );
   return result.rowCount ?? 0;
 }
@@ -445,6 +608,11 @@ async function handleJobDispatch(req, res, url, jobId) {
   }
   const origin = publicOrigin(req);
   const hop = Math.max(0, Math.min(WATCHDOG_MAX_HOPS, Number(url.searchParams.get("hop")) || 0));
+  if (url.searchParams.get("apply") === "1") {
+    const job = await applyRefineJob(jobId);
+    sendJson(res, 200, { job });
+    return;
+  }
   if (url.searchParams.get("worker") === "1") {
     const job = await runJob(jobId, { origin, hop });
     if (!job) throw new HttpError(404, "That job was not found.");
