@@ -271,12 +271,15 @@ function LivePidginCard() {
   );
 }
 
+type LandingPlanKey = "free" | "starter" | "power" | "power_max" | "enterprise";
+
 export default function Landing() {
   const { user } = useAuth();
   const signedIn = Boolean(user);
   const [menuOpen, setMenuOpen] = useState(false);
   const [payMode, setPayMode] = useState<"monthly" | "payg">("monthly");
   const [cycle, setCycle] = useState<"monthly" | "annually">("monthly");
+  const [selectedPlan, setSelectedPlan] = useState<LandingPlanKey>("starter");
   const yearly = cycle === "annually";
 
   const appHref = signedIn ? "/app" : "/auth?next=%2Fapp";
@@ -297,6 +300,111 @@ export default function Landing() {
     return signedIn ? target : `/auth?next=${encodeURIComponent(target)}`;
   };
   const authHref = "/auth?next=%2Fapp";
+  const landingPlans: Array<{
+    key: LandingPlanKey;
+    label: string;
+    badge: string | null;
+    stripe: string;
+    railSub: string;
+    railPrice: string;
+    price: string;
+    per: string;
+    nairaLine: string;
+    description: string;
+    features: string[];
+    ctaLabel: string;
+    to?: string;
+    mailto?: string;
+    note: string;
+  }> = [
+    {
+      key: "free",
+      label: "Free",
+      badge: null,
+      stripe: "bg-line-strong",
+      railSub: "100 minutes lifetime",
+      railPrice: "$0",
+      price: "$0",
+      per: "forever",
+      nairaLine: "",
+      description: "For the occasional lecture or one good meeting.",
+      features: FREE_FEATURES,
+      ctaLabel: signedIn ? "Start listening" : "Start free",
+      to: signedIn ? "/listen" : startHref,
+      note: "No card. No countdown.",
+    },
+    {
+      key: "starter",
+      label: "Starter Pro",
+      badge: "Most popular",
+      stripe: "bg-accent",
+      railSub: "20 hours a month",
+      railPrice: `$${yearly ? BILLING_CONFIG.starterUsd * YEARLY_MONTHS : BILLING_CONFIG.starterUsd}`,
+      price: `$${yearly ? BILLING_CONFIG.starterUsd * YEARLY_MONTHS : BILLING_CONFIG.starterUsd}`,
+      per: yearly ? "/ year" : "/ month",
+      nairaLine: `${naira.format(yearly ? STARTER_NAIRA * YEARLY_MONTHS : STARTER_NAIRA)} ${
+        yearly ? "a year in Naira at checkout" : "in Naira at checkout"
+      }`,
+      description: "For one person who listens for a living.",
+      features: STARTER_FEATURES,
+      ctaLabel: signedIn ? "Manage your plan" : "Get Starter Pro",
+      to: starterHref,
+      note: yearly ? "Billed yearly. Listening resets monthly." : "Billed monthly. Cancel anytime.",
+    },
+    {
+      key: "power",
+      label: "Power User",
+      badge: "Heavy",
+      stripe: "bg-brass",
+      railSub: "35 hours a month",
+      railPrice: `$${yearly ? BILLING_CONFIG.powerUsd * YEARLY_MONTHS : BILLING_CONFIG.powerUsd}`,
+      price: `$${yearly ? BILLING_CONFIG.powerUsd * YEARLY_MONTHS : BILLING_CONFIG.powerUsd}`,
+      per: yearly ? "/ year" : "/ month",
+      nairaLine: `${naira.format(yearly ? POWER_NAIRA * YEARLY_MONTHS : POWER_NAIRA)} ${
+        yearly ? "a year in Naira at checkout" : "in Naira at checkout"
+      }`,
+      description: "For talk-heavy weeks and back-to-back rooms.",
+      features: POWER_FEATURES,
+      ctaLabel: signedIn ? "Manage your plan" : "Get Power",
+      to: powerHref,
+      note: yearly ? "Billed yearly. Listening resets monthly." : "Billed monthly. Cancel anytime.",
+    },
+    {
+      key: "power_max",
+      label: "Power Max",
+      badge: "All Scribe",
+      stripe: "bg-[#2c6e59]",
+      railSub: "50 hours a month",
+      railPrice: `$${yearly ? BILLING_CONFIG.powerMaxUsd * YEARLY_MONTHS : BILLING_CONFIG.powerMaxUsd}`,
+      price: `$${yearly ? BILLING_CONFIG.powerMaxUsd * YEARLY_MONTHS : BILLING_CONFIG.powerMaxUsd}`,
+      per: yearly ? "/ year" : "/ month",
+      nairaLine: `${naira.format(yearly ? POWER_MAX_NAIRA * YEARLY_MONTHS : POWER_MAX_NAIRA)} ${
+        yearly ? "a year in Naira at checkout" : "in Naira at checkout"
+      }`,
+      description: "For Pidgin, mixed-language rooms, and the heaviest weeks.",
+      features: POWER_MAX_FEATURES,
+      ctaLabel: signedIn ? "Manage your plan" : "Get Power Max",
+      to: powerMaxHref,
+      note: yearly ? "Billed yearly. Listening resets monthly." : "Billed monthly. Cancel anytime.",
+    },
+    {
+      key: "enterprise",
+      label: "Enterprise",
+      badge: "Teams",
+      stripe: "bg-[#5c6f7c]",
+      railSub: "Per seat, 5 seats min",
+      railPrice: "$25",
+      price: "$25",
+      per: "/ seat / month",
+      nairaLine: "",
+      description: "For teams, faculties, and firms with more rooms.",
+      features: TEAM_FEATURES,
+      ctaLabel: "Talk to us",
+      mailto: "mailto:hello@jotbox.online?subject=JotBox%20Enterprise",
+      note: "5 seats minimum. We help with rollout.",
+    },
+  ];
+  const chosenPlan = landingPlans.find((plan) => plan.key === selectedPlan) ?? landingPlans[1];
 
   useEffect(() => {
     document.title = "JotBox: the notes are written while you listen";
@@ -856,173 +964,101 @@ export default function Landing() {
               </div>
             </div>
           </Reveal>
-          <div className="mx-auto mt-7 grid max-w-[1320px] gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 xl:items-stretch">
-            <Reveal delay={40} className="h-full">
-              <div className="card plan-card flex h-full flex-col p-6 sm:p-7">
-                <p className="text-[15px] font-semibold text-ink">Free</p>
-                <div className="mt-3 flex items-baseline gap-1.5">
-                  <span className="text-[42px] font-semibold leading-none tracking-[-0.05em] text-ink">$0</span>
-                  <span className="text-[14px] text-muted">forever</span>
+          <Reveal delay={100}>
+            <div className="mx-auto mt-7 max-w-[960px]">
+              <div className="grid gap-3 lg:grid-cols-[250px_minmax(0,1fr)]">
+                <div
+                  className="grid grid-cols-2 gap-1.5 min-[480px]:grid-cols-3 lg:flex lg:flex-col lg:gap-2"
+                  role="tablist"
+                  aria-label="Plans"
+                >
+                  {landingPlans.map((plan) => {
+                    const active = chosenPlan.key === plan.key;
+                    return (
+                      <button
+                        key={plan.key}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => setSelectedPlan(plan.key)}
+                        className={`flex min-w-0 flex-col items-center rounded-xl border px-2 py-2.5 text-center transition-colors lg:grid lg:grid-cols-[1fr_auto] lg:items-center lg:gap-x-2.5 lg:gap-y-0.5 lg:rounded-[13px] lg:px-3.5 lg:py-3 lg:text-left ${
+                          plan.key === "enterprise" ? "col-span-2 min-[480px]:col-span-1" : ""
+                        } ${
+                          active
+                            ? "border-accent bg-accent-soft shadow-[inset_0_0_0_1px_var(--accent)]"
+                            : "border-line bg-raised hover:border-line-strong"
+                        }`}
+                      >
+                        <span className="max-w-full truncate text-[11.5px] font-semibold tracking-[-0.01em] text-ink lg:text-[14px]">
+                          {plan.label}
+                        </span>
+                        <span className="hidden text-[11.5px] text-muted lg:block">{plan.railSub}</span>
+                        <span className="mt-0.5 text-[11.5px] font-semibold text-ink lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:mt-0 lg:text-right lg:text-[13px]">
+                          {plan.railPrice}
+                          <span className="hidden text-[10.5px] font-medium text-faint lg:block">
+                            {plan.key === "free"
+                              ? "forever"
+                              : plan.key === "enterprise"
+                                ? "a seat"
+                                : yearly
+                                  ? "a year"
+                                  : "a month"}
+                          </span>
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
-                <p className="mt-2 text-[14px] leading-5 text-muted">For the occasional lecture or one good meeting.</p>
-                <ul className="mt-5 flex-1 space-y-2.5">
-                  {FREE_FEATURES.map((feature) => (
-                    <li key={feature} className="flex items-start gap-2 text-[14px] leading-5 text-soft">
-                      <Check className="mt-0.5 h-3.5 w-3.5 flex-none text-accent" strokeWidth={2.4} />
-                      {feature}
-                    </li>
-                  ))}
-                </ul>
-                <Link to={signedIn ? "/listen" : startHref} className="btn btn-line mt-6 w-full">
-                  {signedIn ? "Start listening" : "Start free"}
-                </Link>
-                <p className="mt-2.5 text-center text-[12px] text-faint">No card. No countdown.</p>
-              </div>
-            </Reveal>
 
-            <Reveal delay={100} className="h-full">
-              <div className="plan-popular h-full">
-                <div className="card plan-card relative flex h-full flex-col border-accent p-6 sm:p-7">
-                  <span className="absolute right-5 top-5 rounded-full bg-accent-soft px-2.5 py-1 text-[11.5px] font-semibold uppercase tracking-[0.1em] text-accent">
-                    Most popular
-                  </span>
-                  <p className="text-[15px] font-semibold text-ink">Starter Pro</p>
-                  <div className="mt-3 flex items-baseline gap-1.5">
-                    <span className="text-[46px] font-semibold leading-none tracking-[-0.05em] text-ink">
-                      ${yearly ? BILLING_CONFIG.starterUsd * YEARLY_MONTHS : BILLING_CONFIG.starterUsd}
-                    </span>
-                    <span className="text-[14px] text-muted">{yearly ? "/ year" : "/ month"}</span>
+                <div className="relative flex flex-col gap-3 overflow-hidden rounded-2xl border border-line bg-raised p-4 sm:p-[18px]">
+                  <span className={`absolute inset-x-0 top-0 h-1 ${chosenPlan.stripe}`} aria-hidden="true" />
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <h3 className="text-[19px] font-semibold tracking-[-0.03em] text-ink sm:text-[21px]">
+                        {chosenPlan.label}
+                      </h3>
+                      <div className="mt-2 flex items-baseline gap-1.5">
+                        <span className="text-[30px] font-semibold leading-none tracking-[-0.05em] text-ink sm:text-[34px]">
+                          {chosenPlan.price}
+                        </span>
+                        <span className="text-[13px] text-muted">{chosenPlan.per}</span>
+                      </div>
+                      {chosenPlan.nairaLine && (
+                        <p className="mt-1.5 text-[12px] font-medium text-accent">{chosenPlan.nairaLine}</p>
+                      )}
+                    </div>
+                    {chosenPlan.badge && (
+                      <span className="chip !min-h-0 flex-none border-transparent bg-accent-soft !px-2.5 !py-1 !text-[11px] !font-semibold uppercase !tracking-[0.08em] text-accent">
+                        {chosenPlan.badge}
+                      </span>
+                    )}
                   </div>
-                  <p className="mt-2 text-[12.5px] font-medium text-accent">
-                    {naira.format(yearly ? STARTER_NAIRA * YEARLY_MONTHS : STARTER_NAIRA)}{" "}
-                    {yearly ? "a year in Naira at checkout" : "in Naira at checkout"}
-                  </p>
-                  <p className="mt-2 text-[14px] leading-5 text-muted">For one person who listens for a living.</p>
-                  <ul className="mt-5 flex-1 space-y-2.5">
-                    {STARTER_FEATURES.map((feature) => (
-                      <li key={feature} className="flex items-start gap-2 text-[14px] leading-5 text-soft">
+                  <p className="text-[13.5px] leading-5 text-muted">{chosenPlan.description}</p>
+                  <ul className="grid gap-1.5 text-[13px] leading-[1.35] text-soft sm:grid-cols-2 sm:gap-x-4">
+                    {chosenPlan.features.map((feature) => (
+                      <li key={feature} className="flex items-start gap-2">
                         <Check className="mt-0.5 h-3.5 w-3.5 flex-none text-accent" strokeWidth={2.4} />
                         {feature}
                       </li>
                     ))}
                   </ul>
-                  <Link to={starterHref} className="btn btn-primary mt-6 w-full">
-                    {signedIn ? "Manage your plan" : "Get Starter Pro"}
-                  </Link>
-                  <p className="mt-2.5 text-center text-[12px] text-faint">
-                    {yearly ? "Billed yearly. Listening resets monthly." : "Billed monthly. Cancel anytime."}
-                  </p>
+                  <div className="mt-auto flex flex-col gap-1.5 pt-1">
+                    {chosenPlan.mailto ? (
+                      <a href={chosenPlan.mailto} className="btn btn-primary w-full">
+                        <Mail className="h-3.5 w-3.5" />
+                        {chosenPlan.ctaLabel}
+                      </a>
+                    ) : (
+                      <Link to={chosenPlan.to ?? startHref} className="btn btn-primary w-full">
+                        {chosenPlan.ctaLabel}
+                      </Link>
+                    )}
+                    <p className="text-center text-[12px] text-faint">{chosenPlan.note}</p>
+                  </div>
                 </div>
               </div>
-            </Reveal>
-
-            <Reveal delay={160} className="h-full">
-              <div className="card plan-card flex h-full flex-col p-6 sm:p-7">
-                <div className="flex items-center gap-2">
-                  <p className="text-[15px] font-semibold text-ink">Power User</p>
-                  <span className="chip !min-h-0 !px-2 !py-0.5 !text-[11px]">
-                    Heavy
-                  </span>
-                </div>
-                <div className="mt-3 flex items-baseline gap-1.5">
-                  <span className="text-[42px] font-semibold leading-none tracking-[-0.05em] text-ink">
-                    ${yearly ? BILLING_CONFIG.powerUsd * YEARLY_MONTHS : BILLING_CONFIG.powerUsd}
-                  </span>
-                  <span className="text-[14px] text-muted">{yearly ? "/ year" : "/ month"}</span>
-                </div>
-                <p className="mt-2 text-[12.5px] font-medium text-muted">
-                  {naira.format(yearly ? POWER_NAIRA * YEARLY_MONTHS : POWER_NAIRA)}{" "}
-                  {yearly ? "a year in Naira at checkout" : "in Naira at checkout"}
-                </p>
-                <p className="mt-2 text-[14px] leading-5 text-muted">For talk-heavy weeks and back-to-back rooms.</p>
-                <ul className="mt-5 flex-1 space-y-2.5">
-                  {POWER_FEATURES.map((feature) => (
-                    <li key={feature} className="flex items-start gap-2 text-[14px] leading-5 text-soft">
-                      <Check className="mt-0.5 h-3.5 w-3.5 flex-none text-accent" strokeWidth={2.4} />
-                      {feature}
-                    </li>
-                  ))}
-                </ul>
-                <Link to={powerHref} className="btn btn-line mt-6 w-full">
-                  {signedIn ? "Manage your plan" : "Get Power"}
-                </Link>
-                <p className="mt-2.5 text-center text-[12px] text-faint">
-                  {yearly ? "Billed yearly. Listening resets monthly." : "Billed monthly. Cancel anytime."}
-                </p>
-              </div>
-            </Reveal>
-
-            <Reveal delay={200} className="h-full">
-              <div className="card plan-card flex h-full flex-col p-6 sm:p-7">
-                <div className="flex items-center gap-2">
-                  <p className="text-[15px] font-semibold text-ink">Power Max</p>
-                  <span className="chip !min-h-0 !px-2 !py-0.5 !text-[11px]">
-                    All Scribe
-                  </span>
-                </div>
-                <div className="mt-3 flex items-baseline gap-1.5">
-                  <span className="text-[42px] font-semibold leading-none tracking-[-0.05em] text-ink">
-                    ${yearly ? BILLING_CONFIG.powerMaxUsd * YEARLY_MONTHS : BILLING_CONFIG.powerMaxUsd}
-                  </span>
-                  <span className="text-[14px] text-muted">{yearly ? "/ year" : "/ month"}</span>
-                </div>
-                <p className="mt-2 text-[12.5px] font-medium text-accent">
-                  {naira.format(yearly ? POWER_MAX_NAIRA * YEARLY_MONTHS : POWER_MAX_NAIRA)}{" "}
-                  {yearly ? "a year in Naira at checkout" : "in Naira at checkout"}
-                </p>
-                <p className="mt-2 text-[14px] leading-5 text-muted">
-                  For Pidgin, mixed-language rooms, and the heaviest weeks.
-                </p>
-                <ul className="mt-5 flex-1 space-y-2.5">
-                  {POWER_MAX_FEATURES.map((feature) => (
-                    <li key={feature} className="flex items-start gap-2 text-[14px] leading-5 text-soft">
-                      <Check className="mt-0.5 h-3.5 w-3.5 flex-none text-accent" strokeWidth={2.4} />
-                      {feature}
-                    </li>
-                  ))}
-                </ul>
-                <Link to={powerMaxHref} className="btn btn-line mt-6 w-full">
-                  {signedIn ? "Manage your plan" : "Get Power Max"}
-                </Link>
-                <p className="mt-2.5 text-center text-[12px] text-faint">
-                  {yearly ? "Billed yearly. Listening resets monthly." : "Billed monthly. Cancel anytime."}
-                </p>
-              </div>
-            </Reveal>
-
-            <Reveal delay={260} className="h-full">
-              <div className="card plan-card flex h-full flex-col p-6 sm:p-7">
-                <div className="flex items-center gap-2">
-                  <p className="text-[15px] font-semibold text-ink">Enterprise</p>
-                  <span className="chip !min-h-0 !px-2 !py-0.5 !text-[11px]">
-                    <Building2 className="h-2.5 w-2.5" />
-                    Teams
-                  </span>
-                </div>
-                <div className="mt-3 flex items-baseline gap-1.5">
-                  <span className="text-[42px] font-semibold leading-none tracking-[-0.05em] text-ink">$25</span>
-                  <span className="text-[14px] text-muted">/ seat / month</span>
-                </div>
-                <p className="mt-2 text-[14px] leading-5 text-muted">For teams, faculties, and firms with more rooms.</p>
-                <ul className="mt-5 flex-1 space-y-2.5">
-                  {TEAM_FEATURES.map((feature) => (
-                    <li key={feature} className="flex items-start gap-2 text-[14px] leading-5 text-soft">
-                      <Check className="mt-0.5 h-3.5 w-3.5 flex-none text-accent" strokeWidth={2.4} />
-                      {feature}
-                    </li>
-                  ))}
-                </ul>
-                <a
-                  href="mailto:hello@jotbox.online?subject=JotBox%20Enterprise"
-                  className="btn btn-line mt-6 w-full"
-                >
-                  <Mail className="h-3.5 w-3.5" />
-                  Talk to us
-                </a>
-                <p className="mt-2.5 text-center text-[12px] text-faint">5 seats minimum. We help with rollout.</p>
-              </div>
-            </Reveal>
-          </div>
+            </div>
+          </Reveal>
           </>
           ) : (
             <>

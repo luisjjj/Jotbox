@@ -767,7 +767,7 @@ function PlanCard() {
                   })}
                 </div>
               </div>
-              <div className="mt-3 grid gap-3 lg:grid-cols-[240px_minmax(0,1fr)]">
+              <div className="mt-3 grid max-w-[840px] gap-3 lg:grid-cols-[240px_minmax(0,1fr)]">
                 <div className="grid grid-cols-3 gap-1.5 lg:flex lg:flex-col lg:gap-2">
                   {planOptions.map((option) => {
                     const price = effectiveCycle === "annually" ? option.pricing.yearly : option.pricing;
