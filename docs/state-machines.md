@@ -63,7 +63,7 @@ These events move more than one machine. Most serious bugs live at these seams.
 | Capture save returns 402 | 2, 14, 21 | Keep local copy, park sync, refresh usage, show upgrade path |
 | Auth cookie expires | 9, 21 | Every API returns 401; app should move to signed out |
 | Sign out | 9, 21, 24 | Flush or preserve unsynced work, stop sync, clear cache, prune audio |
-| Upgrade to Starter Pro or Power | 10, 11, 12, 14, 15 | Checkout with the chosen tier, verify, entitlement, tier hours, clear paywalls |
+| Upgrade to Starter Pro, Power, or Power Max | 10, 11, 12, 14, 15 | Checkout with the chosen tier and cycle, verify, entitlement, tier hours, clear paywalls |
 | Renewal fails | 12, 14, 21 | Attention status, grace window, then free |
 | Cancel renewal | 12, 13 | Keep the plan to period end, stop future charges |
 | Revoke share link | 16, 17 | Row revoked, public page 410, open tabs stale |
@@ -405,25 +405,30 @@ with an `ignored_reason` (`:287`).
 ## 14. Usage quota
 
 **Client states:** unknown, free within lifetime allowance, free exhausted,
-starter or power or legacy pro within limit, same plans exhausted, enterprise
-(`usageStore.ts:25`). **Server:** lifetime sum for free and a monthly sum for
-paid plans over the `usage_ledger` table (`usage.mjs:47`), written in the same
-transaction as a saved capture (`captures.mjs:112`), with a 10 second overage
-grace. Limits come from `planMonthlySeconds`: 100 minutes free for the life of
-the account, 10 hours Starter Pro, 25 hours Power, 20 hours legacy Pro, 1,000
+starter, power, power_max, or legacy pro within limit, same plans exhausted,
+paid with wallet top up, enterprise (`usageStore.ts:25`). **Server:** lifetime
+sum for free and a monthly sum for paid plans over the `usage_ledger` table
+(`usage.mjs:47`), written in the same transaction as a saved capture
+(`captures.mjs:112`), with a 10 second overage grace. Limits come from
+`planMonthlySeconds`: 100 minutes free for the life of the account, 20 hours
+Starter Pro, 35 hours Power, 50 hours Power Max, 20 hours legacy Pro, 1,000
 hours enterprise, and enterprise is shown as unlimited. The free window starts
-at `users.free_allowance_started_at`.
+at `users.free_allowance_started_at`. Paid plans also carry a wallet that draws
+only after the monthly allowance is spent; a paid capture can exceed the plan
+alone as long as plan remaining plus wallet covers it.
 
 | From | Event | To | Effects |
 | --- | --- | --- | --- |
-| unknown | Billing status | free, starter, power, pro or enterprise | Store updated |
+| unknown | Billing status | free, starter, power, power_max, pro or enterprise | Store updated |
 | free or paid within limit | Capture saves | within limit or exhausted | Server sum changes |
 | free or paid within limit | Capture would exceed | exhausted, save 402 | Local copy kept, sync parked |
+| paid exhausted | Wallet top up | paid with wallet top up | Wallet buys listening until reset |
+| paid with wallet | Plan allowance spent | paid using wallet | Overage charged to wallet at settle |
 | paid exhausted | Calendar month changes | within limit | Server UTC month |
 | free exhausted | Lifetime rolls on | exhausted | No reset; upgrade is the way out |
-| free | Upgrade | starter or power | 10 or 25 hours a month |
+| free | Upgrade | starter, power, or power_max | 20, 35, or 50 hours a month |
 | starter or power or pro | Enterprise activation | enterprise | Shown as unlimited, hidden 1,000 hour ceiling |
-| starter or power or pro | Period ends | free | Next refresh |
+| starter or power or power_max or pro | Period ends | free | Next refresh |
 | any | Delete capture | usage unchanged | Ledger keeps minutes already spent |
 
 **Gaps**

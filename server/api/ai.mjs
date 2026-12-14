@@ -995,7 +995,7 @@ export function routingForCapture({ plan = "free", context, live = false, glossa
     ]),
   ];
   if (live) {
-    const route = routeLiveTranscription({ available });
+    const route = routeLiveTranscription({ available, plan });
     // Scribe takes keyterms without repeating them back like a Whisper prompt,
     // so live chunks get the same room vocabulary as the final pass. Whisper
     // still runs without a prompt.
@@ -2503,7 +2503,8 @@ export async function handleLiveTranscribe(req, res) {
   const contentType = String(req.headers["content-type"] || "application/octet-stream").split(";")[0];
   const filename = `live.${extensionFor(contentType)}`;
   const context = sttContextFromRequest(req);
-  sendJson(res, 200, await transcribeAudio({ buffer: body, contentType, filename, context, live: true }));
+  const { plan, glossary } = await routingContext(req);
+  sendJson(res, 200, await transcribeAudio({ buffer: body, contentType, filename, context, live: true, plan, glossary }));
 }
 
 export async function handleEnhance(req, res) {

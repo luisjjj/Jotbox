@@ -25,9 +25,26 @@ export function isPaidPlan(plan: Plan) {
 export function planName(plan: Plan): string {
   if (plan === "starter") return "Starter Pro";
   if (plan === "power") return "Power User";
+  if (plan === "power_max") return "Power Max";
   if (plan === "pro") return "Pro";
   if (plan === "enterprise") return "Enterprise";
   return "Free";
+}
+
+export function listeningLeft(state: {
+  plan: Plan;
+  mode: BillingMode;
+  unlimited: boolean;
+  remainingSeconds: number | null;
+  wallet: BillingWallet | null;
+}): number | null {
+  if (state.unlimited) return null;
+  const planLeft = state.remainingSeconds === null ? null : Math.max(0, state.remainingSeconds);
+  if (state.mode === "payg") return planLeft;
+  if (isPaidPlan(state.plan) && state.mode === "monthly") {
+    return (planLeft ?? 0) + Math.max(0, state.wallet?.balanceSeconds ?? 0);
+  }
+  return planLeft;
 }
 
 interface UsageState extends BillingUsage {

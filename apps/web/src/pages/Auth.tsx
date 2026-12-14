@@ -66,11 +66,13 @@ export default function Auth() {
       ? "Starter Pro"
       : planIntent === "power"
         ? "Power User"
-        : planIntent === "payg"
-          ? "Pay as you go"
-          : planIntent === "pro"
-            ? "Pro"
-            : null;
+        : planIntent === "power_max"
+          ? "Power Max"
+          : planIntent === "payg"
+            ? "Pay as you go"
+            : planIntent === "pro"
+              ? "Pro"
+              : null;
 
   useEffect(() => {
     if (!desktop || loading) return;

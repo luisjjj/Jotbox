@@ -523,14 +523,17 @@ const termsSections: Section[] = [
     body: (
       <>
         <p className="text-[15px] leading-7 text-soft">
-          The free plan has a listening limit. Starter Pro and Power User are monthly subscriptions that renew
-          automatically until you cancel. Prices are shown in US dollars, and paid plans are charged in Naira at
-          checkout through Paystack because the Paystack plan is set in Naira.
+          The free plan has a listening limit. Starter Pro, Power User, and Power Max are monthly or yearly
+          subscriptions that renew automatically until you cancel. Yearly billing costs 10 months and covers 12
+          months, and the listening allowance resets every month on both cycles. Prices are shown in US dollars, and
+          paid plans are charged in Naira at checkout through Paystack because the Paystack plan is set in Naira.
+          Minute packs and pay as you go credits are one-time payments that never expire and can be used on their own
+          or on top of a subscription.
         </p>
         <p className="text-[15px] leading-7 text-soft">
-          By starting a subscription, you authorise recurring monthly charges to your chosen payment method until you
-          cancel. You are responsible for any taxes that apply. If a renewal fails, Paystack may retry and your paid plan
-          may stay on briefly while the payment is resolved.
+          By starting a subscription, you authorise recurring charges on your chosen billing cycle to your payment
+          method until you cancel. You are responsible for any taxes that apply. If a renewal fails, Paystack may retry
+          and your paid plan may stay on briefly while the payment is resolved.
         </p>
         <p className="text-[15px] leading-7 text-soft">
           Cancellation and refunds are covered by the <DocLink to="/refunds">Cancellation and Refund Policy</DocLink>.
@@ -697,9 +700,10 @@ const refundSections: Section[] = [
     body: (
       <Bullets
         items={[
-          "Starter Pro and Power User are monthly subscriptions. You can cancel at any time from the account page.",
+          "Starter Pro, Power User, and Power Max are monthly or yearly subscriptions. You can cancel at any time from the account page.",
           "When you cancel, you keep your paid plan until the end of the period you already paid for. It does not renew.",
-          "Monthly fees are not refunded for unused time, a change of mind, or forgetting to cancel.",
+          "Subscription fees are not refunded for unused time, a change of mind, or forgetting to cancel.",
+          "Minutes bought pay as you go never expire and are used after any monthly plan allowance on the account.",
           "We will refund a duplicate charge, a charge made after a confirmed cancellation, or an unauthorised charge, and we honour refunds required by Nigerian law.",
         ]}
       />
@@ -712,12 +716,13 @@ const refundSections: Section[] = [
       <>
         <p className="text-[15px] leading-7 text-soft">
           Paid plans are charged in Naira through Paystack. The site shows the US dollar equivalent, but the amount
-          that leaves your account is the Naira price at checkout. Each successful charge pays for the next month of
-          your plan.
+          that leaves your account is the Naira price at checkout. Each successful charge pays for the next billing
+          period of your plan, monthly or yearly. Yearly plans are charged for 10 months and cover 12 months.
         </p>
         <p className="text-[15px] leading-7 text-soft">
-          Your subscription renews automatically each month until you cancel. Paystack processes the payment and may
-          retry a failed renewal. JotBox does not store your card number.
+          Your subscription renews automatically each billing cycle until you cancel. Paystack processes the payment
+          and may retry a failed renewal. JotBox does not store your card number. Pay as you go minute packs are
+          one-time charges that add minutes to your wallet, which only decrease when a recording saves.
         </p>
       </>
     ),
@@ -763,9 +768,9 @@ const refundSections: Section[] = [
     body: (
       <>
         <p className="text-[15px] leading-7 text-soft">
-          Monthly fees are generally non-refundable once charged. That includes unused days, months where you did not use
-          JotBox, and renewals you forgot to cancel. Paid access is available for the whole period you paid for, so a
-          partial month is not refunded when you cancel.
+          Subscription fees are generally non-refundable once charged. That includes unused days, months where you did
+          not use JotBox, and renewals you forgot to cancel. Paid access is available for the whole period you paid
+          for, so a partial month or unused part of a year is not refunded when you cancel.
         </p>
         <p className="text-[15px] leading-7 text-soft">We will refund a charge when:</p>
         <Bullets

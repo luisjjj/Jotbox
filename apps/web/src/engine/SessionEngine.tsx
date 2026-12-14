@@ -32,7 +32,7 @@ import {
 import { runServerJob } from "@/lib/serverJob";
 import { useSessions } from "@/lib/store";
 import { useTheme } from "@/lib/theme";
-import { ensureUsage, refreshUsage, useUsage } from "@/lib/usageStore";
+import { ensureUsage, listeningLeft, refreshUsage, useUsage } from "@/lib/usageStore";
 import { limitReachedMessage, uploadTooLongMessage } from "@/lib/planLimitCopy";
 import { withProcessingTimeout } from "@/lib/processing";
 import posthog, { posthogEnabled } from "@/lib/posthog";
@@ -973,22 +973,21 @@ export function EngineProvider({ children }: { children: ReactNode }) {
       startingRef.current = true;
       setError(null);
       const usage = await usageSnapshot();
-      if (usage.loaded && !usage.unlimited && (usage.remainingSeconds ?? 0) <= 0) {
+      const available = usage.loaded ? listeningLeft(usage) : null;
+      if (usage.loaded && !usage.unlimited && available !== null && available <= 0) {
         startingRef.current = false;
         setError(limitReachedMessage(usage.plan, usage.limitSeconds, usage.mode));
         return;
       }
       const nextAllowance =
-        usage.loaded && !usage.unlimited && usage.limitSeconds !== null
-          ? { limit: usage.limitSeconds, baseline: usage.usedSeconds }
-          : null;
+        usage.loaded && !usage.unlimited && available !== null ? { limit: available, baseline: 0 } : null;
       const id = crypto.randomUUID();
       const createdAt = Date.now();
       const nextTitle = options.title?.trim() || titleRef.current.trim() || defaultTitle(options.kind);
       // Take the time before the recorder opens, so an exhausted plan is
       // refused before any speech provider is paid.
-      if (usage.loaded && !usage.unlimited && usage.remainingSeconds !== null) {
-        const seconds = Math.max(1, Math.min(4 * 3600, Math.ceil(usage.remainingSeconds)));
+      if (usage.loaded && !usage.unlimited && available !== null) {
+        const seconds = Math.max(1, Math.min(4 * 3600, Math.ceil(available)));
         try {
           await api.reserveQuota(id, seconds);
         } catch (caught) {
@@ -1095,7 +1094,7 @@ export function EngineProvider({ children }: { children: ReactNode }) {
     const left = allowanceRef.current;
     if (left && left.limit - left.baseline - currentElapsed() <= 0) {
       const state = useUsage.getState();
-      toast(limitReachedMessage(state.plan, left.limit, state.mode), { id: "plan-limit" });
+      toast(limitReachedMessage(state.plan, state.limitSeconds, state.mode), { id: "plan-limit" });
       return;
     }
     tickStart.current = Date.now();
@@ -1121,18 +1120,14 @@ export function EngineProvider({ children }: { children: ReactNode }) {
       }
       startingRef.current = true;
       const usage = await usageSnapshot();
-      if (usage.loaded && !usage.unlimited && usage.remainingSeconds !== null && usage.remainingSeconds <= 0) {
+      const available = usage.loaded ? listeningLeft(usage) : null;
+      if (usage.loaded && !usage.unlimited && available !== null && available <= 0) {
         startingRef.current = false;
         setError(limitReachedMessage(usage.plan, usage.limitSeconds, usage.mode));
         return;
       }
       const duration = await audioDuration(file);
-      if (
-        usage.loaded &&
-        !usage.unlimited &&
-        usage.remainingSeconds !== null &&
-        duration > usage.remainingSeconds
-      ) {
+      if (usage.loaded && !usage.unlimited && available !== null && duration > available) {
         startingRef.current = false;
         setError(uploadTooLongMessage(usage.plan, usage.mode));
         return;
@@ -1455,7 +1450,7 @@ export function EngineProvider({ children }: { children: ReactNode }) {
       if (allowance && statusRef.current === "recording") {
         if (allowance.limit - allowance.baseline - currentElapsed() <= 0) {
           const state = useUsage.getState();
-          toast(limitReachedMessage(state.plan, allowance.limit, state.mode), { id: "plan-limit" });
+          toast(limitReachedMessage(state.plan, state.limitSeconds, state.mode), { id: "plan-limit" });
           void stopRef.current();
           return;
         }

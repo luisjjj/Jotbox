@@ -244,13 +244,17 @@ test("Scribe retries without options the account rejects", async () => {
   assert.deepEqual(forms[1].keyterms, []);
 });
 
-test("live captions use Scribe too when it is configured", async () => {
+test("live captions use Scribe on Power Max and Groq turbo on lower plans", async () => {
   process.env.ELEVENLABS_API_KEY = "test-scribe";
   process.env.GROQ_API_KEY = "test-groq";
   const calls = [];
 
   globalThis.fetch = async (url, init = {}) => {
-    calls.push({ url: String(url), model: init.body.get("model_id"), diarize: init.body.get("diarize") });
+    calls.push({
+      url: String(url),
+      model: init.body.get("model_id") || init.body.get("model"),
+      diarize: init.body.get("diarize"),
+    });
     return Response.json({ text: "make we pause", language_code: "en", language_probability: 0.9, words: [] });
   };
 
@@ -259,26 +263,50 @@ test("live captions use Scribe too when it is configured", async () => {
     contentType: "audio/webm",
     filename: "live.webm",
     live: true,
+    plan: "power_max",
   });
 
   assert.equal(calls.length, 1);
   assert.match(calls[0].url, /api\.elevenlabs\.io/);
   assert.equal(calls[0].model, "scribe_v3");
   assert.equal(calls[0].diarize, null);
+
+  calls.length = 0;
+  await ai.transcribeAudio({
+    buffer: Buffer.from("audio"),
+    contentType: "audio/webm",
+    filename: "live.webm",
+    live: true,
+    plan: "starter",
+  });
+
+  assert.equal(calls.length, 1);
+  assert.match(calls[0].url, /api\.groq\.com/);
+  assert.equal(calls[0].model, "whisper-large-v3-turbo");
 });
 
 test("live Scribe chunks keep the room names and vocabulary as keyterms", () => {
   process.env.ELEVENLABS_API_KEY = "test-scribe";
+  process.env.GROQ_API_KEY = "test-groq";
   process.env.JOTBOX_STT_VOCAB = "NIPOST, KYC";
 
-  const route = ai.routingForCapture({
+  const scribe = ai.routingForCapture({
     live: true,
+    plan: "power_max",
     context: { title: "Weekly sync", kind: "meeting", names: ["Ada", "Chinedu"], focus: "balanced" },
   });
+  assert.equal(scribe.provider, "elevenlabs");
+  assert.equal(scribe.prompt, "none");
+  assert.deepEqual(scribe.keyterms, ["Ada", "Chinedu", "NIPOST", "KYC"]);
 
-  assert.equal(route.provider, "elevenlabs");
-  assert.equal(route.prompt, "none");
-  assert.deepEqual(route.keyterms, ["Ada", "Chinedu", "NIPOST", "KYC"]);
+  const groq = ai.routingForCapture({
+    live: true,
+    plan: "starter",
+    context: { title: "Weekly sync", kind: "meeting", names: ["Ada", "Chinedu"], focus: "balanced" },
+  });
+  assert.equal(groq.provider, "groq");
+  assert.equal(groq.model, "whisper-large-v3-turbo");
+  assert.deepEqual(groq.keyterms, []);
 });
 
 test("live chunks on a fallback reader stay keyterm free", () => {

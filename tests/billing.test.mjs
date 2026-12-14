@@ -4,10 +4,13 @@ import { test } from "node:test";
 import {
   billingConfig,
   clampPeriodEnd,
+  cycleTier,
   eventTime,
   isEntitled,
+  parseInterval,
   planOf,
   planKeyForCharge,
+  storedInterval,
   subscriptionView,
   validPaidCharge,
   verifyWebhookSignature,
@@ -16,7 +19,7 @@ import { PRO_SHARE_DAYS, PRO_SHARE_LINKS, FREE_SHARE_DAYS, FREE_SHARE_LINKS, sha
 
 const DAY = 24 * 60 * 60 * 1000;
 
-test("Starter defaults to $7 and Power to $16, converted into Naira kobo", () => {
+test("Starter is $7, Power $16, Power Max $30, each with a 10x yearly cycle", () => {
   const config = billingConfig({});
   assert.equal(config.usd, 7);
   assert.equal(config.ngnPerUsd, 1400);
@@ -29,6 +32,12 @@ test("Starter defaults to $7 and Power to $16, converted into Naira kobo", () =>
     naira: 9_800,
     amountKobo: 980_000,
     planCode: "",
+    yearly: {
+      usd: 70,
+      naira: 98_000,
+      amountKobo: 9_800_000,
+      planCode: "",
+    },
   });
   assert.deepEqual(config.tiers.power, {
     key: "power",
@@ -37,11 +46,54 @@ test("Starter defaults to $7 and Power to $16, converted into Naira kobo", () =>
     naira: 22_400,
     amountKobo: 2_240_000,
     planCode: "",
+    yearly: {
+      usd: 160,
+      naira: 224_000,
+      amountKobo: 22_400_000,
+      planCode: "",
+    },
+  });
+  assert.deepEqual(config.tiers.power_max, {
+    key: "power_max",
+    label: "Power Max",
+    usd: 30,
+    naira: 42_000,
+    amountKobo: 4_200_000,
+    planCode: "",
+    yearly: {
+      usd: 300,
+      naira: 420_000,
+      amountKobo: 42_000_000,
+      planCode: "",
+    },
   });
   assert.equal(config.currency, "NGN");
   assert.equal(config.interval, "monthly");
   assert.equal(config.configured, false);
   assert.equal(config.live, false);
+});
+
+test("billing intervals parse and fall back to monthly", () => {
+  assert.equal(parseInterval("monthly"), "monthly");
+  assert.equal(parseInterval("Month"), "monthly");
+  assert.equal(parseInterval("annually"), "annually");
+  assert.equal(parseInterval("yearly"), "annually");
+  assert.equal(parseInterval("annual"), "annually");
+  assert.equal(parseInterval("weekly"), null);
+  assert.equal(parseInterval(""), null);
+  assert.equal(storedInterval("year"), "annually");
+  assert.equal(storedInterval("weekly"), "monthly");
+  assert.equal(storedInterval(null, "annually"), "annually");
+
+  const starter = billingConfig({}).tiers.starter;
+  const yearly = cycleTier(starter, "annually");
+  assert.equal(yearly.interval, "annually");
+  assert.equal(yearly.usd, 70);
+  assert.equal(yearly.naira, 98_000);
+  assert.equal(yearly.amountKobo, 9_800_000);
+  const monthly = cycleTier(starter, "monthly");
+  assert.equal(monthly.interval, "monthly");
+  assert.equal(monthly.amountKobo, 980_000);
 });
 
 test("only a live secret key is reported as live", () => {
@@ -130,6 +182,10 @@ test("planOf sends unpaid or unknown rows to free", () => {
     planOf({ plan_key: "power", status: "active", started_at: new Date(now - DAY).toISOString() }, now),
     "power",
   );
+  assert.equal(
+    planOf({ plan_key: "power_max", status: "active", started_at: new Date(now - DAY).toISOString() }, now),
+    "power_max",
+  );
 });
 
 test("a legacy Pro row is not downgraded by a charge plan code", () => {
@@ -152,6 +208,19 @@ test("a legacy Pro row is not downgraded by a charge plan code", () => {
   assert.equal(
     planKeyForCharge({ metadata: {}, checkout: null, existing: null, chargePlanCode: "PLN_unknown", config }),
     null,
+  );
+  assert.equal(
+    planKeyForCharge({ metadata: { plan_key: "power_max" }, checkout: null, existing, chargePlanCode: "PLN_starter", config }),
+    "power_max",
+  );
+  const maxConfig = billingConfig({ PAYSTACK_POWER_MAX_PLAN_CODE: "PLN_max", PAYSTACK_POWER_MAX_YEARLY_PLAN_CODE: "PLN_max_year" });
+  assert.equal(
+    planKeyForCharge({ metadata: {}, checkout: null, existing: null, chargePlanCode: "PLN_max", config: maxConfig }),
+    "power_max",
+  );
+  assert.equal(
+    planKeyForCharge({ metadata: {}, checkout: null, existing: null, chargePlanCode: "PLN_max_year", config: maxConfig }),
+    "power_max",
   );
 });
 
@@ -187,11 +256,25 @@ test("a paid period can never reach past 32 days, however the event is shaped", 
   assert.equal(clampPeriodEnd(null, now).getTime(), now + 30 * DAY);
 });
 
+test("a yearly period is clamped to a year, never to a month or past it", () => {
+  const now = Date.parse("2026-11-13T00:00:00.000Z");
+  const fromNow = (days) => new Date(now + days * DAY).toISOString();
+
+  assert.equal(clampPeriodEnd(fromNow(365), now, null, "annually").getTime(), now + 365 * DAY);
+  assert.equal(clampPeriodEnd(fromNow(3_650), now, null, "annually").getTime(), now + 370 * DAY);
+  assert.equal(clampPeriodEnd(null, now, null, "yearly").getTime(), now + 365 * DAY);
+  assert.equal(clampPeriodEnd(fromNow(365), now, null, "monthly").getTime(), now + 32 * DAY);
+});
+
 test("clamping keeps a longer period that was already paid for", () => {
   const now = Date.parse("2026-11-13T00:00:00.000Z");
   const alreadyPaid = now + 20 * DAY;
   assert.equal(clampPeriodEnd(now + 5 * DAY, now, alreadyPaid).getTime(), alreadyPaid);
   assert.equal(clampPeriodEnd(now + 40 * DAY, now, alreadyPaid).getTime(), now + 32 * DAY);
+
+  const annualPaid = now + 300 * DAY;
+  assert.equal(clampPeriodEnd(now + 20 * DAY, now, annualPaid, "annually").getTime(), annualPaid);
+  assert.equal(clampPeriodEnd(now + 500 * DAY, now, annualPaid, "annually").getTime(), now + 370 * DAY);
 });
 
 test("active and attention plans fall away after their grace window", () => {
@@ -282,6 +365,55 @@ test("a charge must match the quoted amount to the kobo", () => {
       { config, existing: null, planCode: "PLN_pro", checkout },
     ),
     false,
+  );
+});
+
+test("a Power Max checkout takes the Power Max price and yearly cycle", () => {
+  const config = billingConfig({});
+  const monthly = cycleTier(config.tiers.power_max, "monthly");
+  const yearly = cycleTier(config.tiers.power_max, "annually");
+  assert.equal(monthly.amountKobo, 4_200_000);
+  assert.equal(yearly.amountKobo, 42_000_000);
+  assert.equal(yearly.interval, "annually");
+
+  const charge = (amount, interval) => ({
+    status: "success",
+    amount,
+    currency: "NGN",
+    metadata: { plan_key: "power_max" },
+    plan: { interval },
+  });
+
+  const yearlyCheckout = { amount: 42_000_000, currency: "NGN", plan_code: "PLN_max_year", interval: "annually" };
+  assert.equal(
+    validPaidCharge(charge(42_000_000, "annually"), {
+      config,
+      existing: null,
+      planCode: "PLN_max_year",
+      checkout: yearlyCheckout,
+      tier: yearly,
+    }),
+    true,
+  );
+  assert.equal(
+    validPaidCharge(charge(42_000_000, "monthly"), {
+      config,
+      existing: null,
+      planCode: "PLN_max_year",
+      checkout: yearlyCheckout,
+      tier: yearly,
+    }),
+    false,
+  );
+  assert.equal(
+    validPaidCharge(charge(4_200_000, "monthly"), {
+      config,
+      existing: null,
+      planCode: "PLN_max",
+      checkout: { amount: 4_200_000, currency: "NGN", plan_code: "PLN_max", interval: "monthly" },
+      tier: monthly,
+    }),
+    true,
   );
 });
 

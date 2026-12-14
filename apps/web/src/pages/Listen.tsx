@@ -30,7 +30,7 @@ import { useEngine } from "@/engine/SessionEngine";
 import { useStudio } from "@/hooks/useStudio";
 import { defaultTitle, formatAllowance, formatClock, formatMinutes, KIND_META } from "@/lib/format";
 import { isDesktop } from "@/lib/desktop";
-import { planName, useUsage } from "@/lib/usageStore";
+import { listeningLeft, planName, useUsage } from "@/lib/usageStore";
 import { limitReachedMessage } from "@/lib/planLimitCopy";
 import {
   FOCUS_OPTIONS,
@@ -197,7 +197,7 @@ function Setup() {
   const [params] = useSearchParams();
   const prefillTitle = params.get("title") ?? "";
   const prefillKind = params.get("kind");
-  const timeLeft = usage.loaded && !usage.unlimited ? usage.remainingSeconds : null;
+  const timeLeft = usage.loaded ? listeningLeft(usage) : null;
   const outOfTime = timeLeft !== null && timeLeft <= 0;
   const [title, setTitle] = useState(prefillTitle);
   const [people, setPeople] = useState<Participant[]>(() => {
@@ -301,8 +301,10 @@ function Setup() {
                     : usage.mode === "payg"
                       ? `${formatAllowance(timeLeft)} left in your wallet. You are only charged when a recording saves.`
                       : usage.plan !== "free"
-                        ? `${formatAllowance(timeLeft)} left on ${planName(usage.plan)} this month. It resets at the start of next month.`
-                        : `${formatMinutes(timeLeft)} left on the free plan. Starter Pro and Power User unlock more listening.`}
+                        ? usage.wallet && usage.wallet.balanceSeconds > 0
+                          ? `${formatAllowance(timeLeft)} left on ${planName(usage.plan)} including your wallet. Your plan time is used first.`
+                          : `${formatAllowance(timeLeft)} left on ${planName(usage.plan)} this month. It resets at the start of next month.`
+                        : `${formatMinutes(timeLeft)} left on the free plan. Starter Pro, Power User, and Power Max unlock more listening.`}
                 </p>
               </div>
               <Link to="/account" className="btn btn-line btn-sm w-full justify-center sm:w-auto sm:flex-none">
@@ -310,7 +312,9 @@ function Setup() {
                   ? "Top up"
                   : outOfTime && usage.plan === "free"
                     ? "See plans"
-                    : "Your plan"}
+                    : outOfTime && usage.plan !== "enterprise"
+                      ? "Top up"
+                      : "Your plan"}
               </Link>
             </div>
           )}

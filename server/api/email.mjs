@@ -250,8 +250,9 @@ function money(amountMinor, currency) {
 }
 
 const EMAIL_PLANS = {
-  starter: { label: "Starter Pro", hours: 10 },
-  power: { label: "Power User", hours: 25 },
+  starter: { label: "Starter Pro", hours: 20 },
+  power: { label: "Power User", hours: 35 },
+  power_max: { label: "Power Max", hours: 50 },
   pro: { label: "Pro", hours: 20 },
   enterprise: { label: "Enterprise", hours: null },
 };
@@ -260,21 +261,31 @@ function planDetails(planKey) {
   return EMAIL_PLANS[planKey] ?? EMAIL_PLANS.pro;
 }
 
+function cycleLabel(interval) {
+  return String(interval || "").trim().toLowerCase() === "annually" ? "yearly" : "monthly";
+}
+
 export async function sendReceiptEmail(user, { amount, currency, reference, interval = "monthly", planKey = "starter" }) {
   const plan = planDetails(planKey);
   const paid = money(amount, currency);
   const name = personName(user.name, user.email);
+  const cycle = cycleLabel(interval);
   const included = plan.hours
     ? `${plan.hours} hours of listening each month`
     : "unlimited listening";
+  const allScribe =
+    planKey === "power_max"
+      ? " Live words and final notes both run on Scribe v3, which reads Pidgin and mixed-language meetings best."
+      : "";
   return sendEmail({
     to: user.email,
     subject: `Your JotBox ${plan.label} receipt: ${paid}`,
-    text: `Hi ${name},\n\nThank you. We received ${paid} for JotBox ${plan.label} (${interval}).\n\nReference: ${reference}\n\nYour ${plan.label} features are switched on now: ${included}, branded PDF export, longer share links, AI follow-up drafts, and the Pre-Meeting Brief.\n\nManage your plan: ${publicAppUrl()}/account\n\nJotBox`,
+    text: `Hi ${name},\n\nThank you. We received ${paid} for JotBox ${plan.label} (${cycle}).${allScribe}\n\nReference: ${reference}\n\nYour ${plan.label} features are switched on now: ${included}, branded PDF export, longer share links, AI follow-up drafts, and the Pre-Meeting Brief.\n\nManage your plan: ${publicAppUrl()}/account\n\nJotBox`,
     html: layout({
       heading: `Payment received: ${paid}`,
       body:
-        paragraph(`Thank you. We received ${paid} for JotBox ${plan.label} (${interval}).`) +
+        paragraph(`Thank you. We received ${paid} for JotBox ${plan.label} (${cycle}).`) +
+        (allScribe ? paragraph(allScribe.trim()) : "") +
         paragraph(`Reference: ${reference}`) +
         paragraph(`Your ${plan.label} features are switched on now: ${included}, branded PDF export, longer share links, AI follow-up drafts, and the Pre-Meeting Brief.`),
       action: "Manage your plan",
