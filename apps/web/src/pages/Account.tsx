@@ -94,6 +94,8 @@ function cycleLabel(interval: string | undefined) {
   return interval === "annually" ? "year" : "month";
 }
 
+type PlanTierKey = PurchasePlan;
+
 function planNote(status: BillingStatus["subscription"]): string {
   if (!status) return "";
   if (status.status === "active") {
@@ -128,6 +130,7 @@ function PlanCard() {
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [tab, setTab] = useState<"monthly" | "payg" | null>(null);
   const [cycle, setCycle] = useState<BillingInterval | null>(null);
+  const [selectedTier, setSelectedTier] = useState<PlanTierKey | null>(null);
   const [buying, setBuying] = useState<string | null>(null);
   const [customMinutes, setCustomMinutes] = useState(120);
   const started = useRef(false);
@@ -352,6 +355,57 @@ function PlanCard() {
   const customMinutesValue = Math.min(customMax, Math.max(customMin, Math.round(Number(customMinutes) || customMin)));
   const customRate = billing ? rateForMinutes(billing.pricing, customMinutesValue) : 25;
   const customNaira = customMinutesValue * customRate;
+  const planOptions = billing
+    ? [
+        {
+          key: "starter" as const,
+          label: "Starter Pro",
+          shortLabel: "Starter",
+          pricing: billing.pricing.starter,
+          hours: "20 hours a month",
+          badge: null,
+          stripe: "bg-[#7da58e]",
+          features: [
+            "Branded PDF and AI follow-ups",
+            "Calendar and Jira",
+            "Speaker labels and full transcript",
+          ],
+        },
+        {
+          key: "power" as const,
+          label: "Power User",
+          shortLabel: "Power",
+          pricing: billing.pricing.power,
+          hours: "35 hours a month",
+          badge: null,
+          stripe: "bg-brass",
+          features: [
+            "Everything in Starter Pro",
+            "Best for daily recording",
+            "Speaker labels and full transcript",
+          ],
+        },
+        {
+          key: "power_max" as const,
+          label: "Power Max",
+          shortLabel: "Power Max",
+          pricing: billing.pricing.power_max,
+          hours: "50 hours a month",
+          badge: "All Scribe v3",
+          stripe: "bg-accent",
+          features: [
+            "Everything in Power User",
+            "Live words on Scribe v3, highest accuracy",
+            "Best for Pidgin and mixed-language meetings",
+            "Speaker labels and full transcript",
+          ],
+        },
+      ]
+    : [];
+  const fallbackTier: PlanTierKey =
+    plan === "power_max" ? "power_max" : plan === "power" ? "power" : "starter";
+  const chosenKey = selectedTier ?? fallbackTier;
+  const chosenPlan = planOptions.find((option) => option.key === chosenKey) ?? planOptions[0] ?? null;
 
   const summary = loading
     ? "Checking your plan."
@@ -713,101 +767,120 @@ function PlanCard() {
                   })}
                 </div>
               </div>
-              <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                {[
-                  {
-                    key: "starter" as const,
-                    label: "Starter Pro",
-                    pricing: billing.pricing.starter,
-                    hours: "20 hours a month",
-                    features: ["Branded PDF and AI follow-ups", "Calendar and Jira"],
-                  },
-                  {
-                    key: "power" as const,
-                    label: "Power User",
-                    pricing: billing.pricing.power,
-                    hours: "35 hours a month",
-                    features: ["Everything in Starter Pro", "Best for daily recording"],
-                  },
-                  {
-                    key: "power_max" as const,
-                    label: "Power Max",
-                    pricing: billing.pricing.power_max,
-                    hours: "50 hours a month",
-                    features: [
-                      "Everything in Power User",
-                      "Live words on Scribe v3, highest accuracy",
-                      "Best for Pidgin and mixed-language meetings",
-                    ],
-                  },
-                ].map((option) => {
-                  const current =
-                    plan === option.key &&
-                    (status?.interval ?? "monthly") === effectiveCycle &&
-                    status?.status === "active";
-                  const price = effectiveCycle === "annually" ? option.pricing.yearly : option.pricing;
-                  return (
-                    <div
-                      key={option.key}
-                      className={`flex flex-col rounded-2xl border bg-raised p-4 sm:p-5 ${
-                        current ? "border-accent shadow-[inset_0_0_0_1px_var(--accent)]" : "border-line"
-                      }`}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <p className="text-[15px] font-semibold text-ink">{option.label}</p>
-                        <span className="chip text-muted">
-                          ${price.usd}
-                          {effectiveCycle === "annually" ? "/yr" : ""}
+              <div className="mt-3 grid gap-3 lg:grid-cols-[240px_minmax(0,1fr)]">
+                <div className="grid grid-cols-3 gap-1.5 lg:flex lg:flex-col lg:gap-2">
+                  {planOptions.map((option) => {
+                    const price = effectiveCycle === "annually" ? option.pricing.yearly : option.pricing;
+                    const active = option.key === chosenPlan?.key;
+                    return (
+                      <button
+                        key={option.key}
+                        type="button"
+                        onClick={() => setSelectedTier(option.key)}
+                        aria-pressed={active}
+                        className={`flex min-w-0 flex-col items-center rounded-xl border px-2 py-2.5 text-center transition-colors lg:grid lg:grid-cols-[1fr_auto] lg:items-center lg:gap-x-2.5 lg:gap-y-0.5 lg:rounded-[13px] lg:px-3.5 lg:py-3 lg:text-left ${
+                          active
+                            ? "border-accent bg-accent-soft shadow-[inset_0_0_0_1px_var(--accent)]"
+                            : "border-line bg-raised hover:border-line-strong"
+                        }`}
+                      >
+                        <span className="max-w-full truncate text-[11.5px] font-semibold tracking-[-0.01em] text-ink lg:text-[14px]">
+                          <span className="lg:hidden">{option.shortLabel}</span>
+                          <span className="hidden lg:inline">{option.label}</span>
                         </span>
+                        <span className="hidden text-[11.5px] text-muted lg:block">{option.hours}</span>
+                        <span className="mt-0.5 text-[11.5px] font-semibold text-ink lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:mt-0 lg:text-right lg:text-[13px]">
+                          {naira.format(price.naira)}
+                          <span className="hidden text-[10.5px] font-medium text-faint lg:block">
+                            a {effectiveCycle === "annually" ? "year" : "month"}
+                          </span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+                {chosenPlan &&
+                  (() => {
+                    const price =
+                      effectiveCycle === "annually" ? chosenPlan.pricing.yearly : chosenPlan.pricing;
+                    const current =
+                      plan === chosenPlan.key &&
+                      (status?.interval ?? "monthly") === effectiveCycle &&
+                      status?.status === "active";
+                    return (
+                      <div className="relative flex flex-col gap-3 overflow-hidden rounded-2xl border border-line bg-raised-2 p-4 sm:p-[17px]">
+                        <span
+                          className={`absolute inset-x-0 top-0 h-1 ${chosenPlan.stripe}`}
+                          aria-hidden="true"
+                        />
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <h3 className="text-[18px] font-semibold tracking-[-0.03em] text-ink sm:text-[20px]">
+                              {chosenPlan.label}
+                            </h3>
+                            <p className="mt-2 text-[24px] font-semibold leading-none tracking-[-0.04em] text-ink sm:text-[28px]">
+                              {naira.format(price.naira)}{" "}
+                              <span className="text-[12.5px] font-medium tracking-normal text-muted">
+                                a {effectiveCycle === "annually" ? "year" : "month"}
+                              </span>
+                            </p>
+                            <p className="mt-1.5 text-[11.5px] leading-4 text-faint">
+                              About ${price.usd}. Billed in{" "}
+                              {billing.pricing.currency === "NGN" ? "Naira" : billing.pricing.currency}. Listening
+                              resets monthly.
+                            </p>
+                          </div>
+                          <div className="flex flex-none flex-col items-end gap-1.5">
+                            {chosenPlan.badge && (
+                              <span className="chip border-transparent bg-accent-soft text-accent">
+                                {chosenPlan.badge}
+                              </span>
+                            )}
+                            {current && <span className="chip text-muted">Current plan</span>}
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          <span className="rounded-lg border border-line bg-raised px-2 py-1 text-[11.5px] font-medium text-soft">
+                            {chosenPlan.hours}
+                          </span>
+                          <span className="rounded-lg border border-line bg-raised px-2 py-1 text-[11.5px] font-medium text-soft">
+                            Resets monthly
+                          </span>
+                        </div>
+                        <ul className="grid gap-1.5 text-[12.5px] leading-4 text-soft sm:grid-cols-2 sm:gap-x-3">
+                          {chosenPlan.features.map((line) => (
+                            <li key={line} className="flex items-start gap-1.5">
+                              <Check className="mt-px h-3.5 w-3.5 flex-none text-accent" />
+                              {line}
+                            </li>
+                          ))}
+                        </ul>
+                        {current ? (
+                          <button type="button" className="btn btn-line btn-sm mt-1 w-full" disabled>
+                            Current plan
+                          </button>
+                        ) : paid ? (
+                          <p className="mt-1 text-[12px] leading-4 text-faint">Manage your plan above.</p>
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm mt-1 w-full"
+                            onClick={() => void upgrade(chosenPlan.key, effectiveCycle)}
+                            disabled={busy || !billing.configured}
+                          >
+                            {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                            Choose {chosenPlan.label}
+                          </button>
+                        )}
                       </div>
-                      <p className="mt-1.5 text-[17px] font-semibold text-ink">
-                        {naira.format(price.naira)} a {effectiveCycle === "annually" ? "year" : "month"}
-                      </p>
-                      <p className="mt-0.5 text-[12.5px] text-faint">
-                        {option.hours}
-                        {effectiveCycle === "annually" ? ", billed yearly" : ""}
-                      </p>
-                      <ul className="mt-3 space-y-1.5 text-[12.5px] leading-4 text-soft">
-                        <li className="flex items-start gap-1.5">
-                          <Check className="mt-px h-3.5 w-3.5 flex-none text-accent" />
-                          Resets monthly
-                        </li>
-                        {option.features.map((line) => (
-                          <li key={line} className="flex items-start gap-1.5">
-                            <Check className="mt-px h-3.5 w-3.5 flex-none text-accent" />
-                            {line}
-                          </li>
-                        ))}
-                      </ul>
-                      {current ? (
-                        <button type="button" className="btn btn-line btn-sm mt-4 w-full" disabled>
-                          Current plan
-                        </button>
-                      ) : paid ? (
-                        <p className="mt-4 text-[12px] text-faint">Manage your plan above.</p>
-                      ) : (
-                        <button
-                          type="button"
-                          className={`btn btn-sm mt-4 w-full ${
-                            option.key === "starter" ? "btn-primary" : "btn-line"
-                          }`}
-                          onClick={() => void upgrade(option.key, effectiveCycle)}
-                          disabled={busy || !billing.configured}
-                        >
-                          {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-                          Choose {option.label}
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
+                    );
+                  })()}
               </div>
-              {paid && (
-                <p className="mt-3 text-[12px] leading-4 text-faint">
-                  You can buy minutes on top of your plan. Plan time is used first, then your wallet covers any extra
-                  minutes.
-                </p>
-              )}
+              <p className="mt-3 text-[12px] leading-4 text-faint">
+                {paid
+                  ? `You can buy minutes on top of your plan. Plan time is used first, then your wallet covers any extra minutes.`
+                  : "Pick a plan to see what is included. One plan at a time, and plan time is always used before wallet minutes."}
+              </p>
             </>
           )}
         </section>
