@@ -18,11 +18,19 @@ import { useAuth } from "@/auth/AuthProvider";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { IntegrationsCard } from "@/components/IntegrationsCard";
 import { requestCloudSync } from "@/components/CloudSync";
-import { api, type BillingPack, type BillingStatus, type CloudUser, type PurchasePlan } from "@/lib/api";
+import {
+  api,
+  type BillingInterval,
+  type BillingPack,
+  type BillingPricing,
+  type BillingStatus,
+  type CloudUser,
+  type PurchasePlan,
+} from "@/lib/api";
 import { formatAllowance } from "@/lib/format";
 import { useSessions } from "@/lib/store";
 import { useSync } from "@/lib/syncStore";
-import { isPaidPlan, planName, useUsage } from "@/lib/usageStore";
+import { isPaidPlan, listeningLeft, planName, useUsage } from "@/lib/usageStore";
 
 function initialsFor(user: CloudUser) {
   const source = user.name.trim() || user.email;
@@ -74,12 +82,26 @@ function errorText(error: unknown) {
   return error instanceof Error ? error.message : "Something went wrong. Try again.";
 }
 
+function rateForMinutes(pricing: BillingPricing, minutes: number) {
+  let rate = pricing.custom?.ladder?.[0]?.perMinuteNaira ?? 25;
+  for (const step of pricing.custom?.ladder ?? []) {
+    if (minutes >= step.fromMinutes) rate = step.perMinuteNaira;
+  }
+  return rate;
+}
+
+function cycleLabel(interval: string | undefined) {
+  return interval === "annually" ? "year" : "month";
+}
+
 function planNote(status: BillingStatus["subscription"]): string {
   if (!status) return "";
   if (status.status === "active") {
     return status.nextPaymentAt
       ? `Renews on ${format(status.nextPaymentAt, "d MMM yyyy")}.`
-      : "Renews every month.";
+      : status.interval === "annually"
+        ? "Renews every year."
+        : "Renews every month.";
   }
   if (status.status === "attention") {
     return "The last payment did not go through. Paystack will retry, and we will let you know if it needs you.";
@@ -105,7 +127,9 @@ function PlanCard() {
   const [error, setError] = useState<string | null>(null);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [tab, setTab] = useState<"monthly" | "payg" | null>(null);
+  const [cycle, setCycle] = useState<BillingInterval | null>(null);
   const [buying, setBuying] = useState<string | null>(null);
+  const [customMinutes, setCustomMinutes] = useState(120);
   const started = useRef(false);
 
   useEffect(() => {
@@ -117,8 +141,12 @@ function PlanCard() {
     const returning = params.get("billing") === "callback" || Boolean(reference);
     const planParam = params.get("plan");
     const wantedTier: PurchasePlan | null =
-      planParam === "starter" || planParam === "power" ? planParam : null;
-    const wantedPack = planParam === "payg" ? params.get("pack") : null;
+      planParam === "starter" || planParam === "power" || planParam === "power_max" ? planParam : null;
+    const wantedInterval: BillingInterval = params.get("interval") === "annually" ? "annually" : "monthly";
+    const rawPack = planParam === "payg" ? params.get("pack") : null;
+    const wantedPack = rawPack && !rawPack.startsWith("custom-") ? rawPack : null;
+    const wantedCustom =
+      rawPack && rawPack.startsWith("custom-") && /^\d+$/.test(rawPack.slice(7)) ? Number(rawPack.slice(7)) : null;
 
     // Consume the plan intent before redirecting to Paystack. Pressing Back must
     // land on the account page, not start a second checkout.
@@ -126,6 +154,7 @@ function PlanCard() {
       const next = new URL(window.location.href);
       next.searchParams.delete("plan");
       next.searchParams.delete("pack");
+      next.searchParams.delete("interval");
       window.history.replaceState(window.history.state, "", `${next.pathname}${next.search}${next.hash}`);
     }
 
@@ -152,10 +181,18 @@ function PlanCard() {
           const wantedPackPrice = wantedPack
             ? result.pricing.packs.find((pack) => pack.key === wantedPack)
             : null;
-          if (wantedPackPrice && !returning && !isPaidPlan(result.plan) && result.configured) {
+          const wantedCustomMinutes =
+            wantedCustom !== null &&
+            wantedCustom >= result.pricing.custom.minMinutes &&
+            wantedCustom <= result.pricing.custom.maxMinutes
+              ? wantedCustom
+              : null;
+          if ((wantedPackPrice || wantedCustomMinutes) && !returning && result.configured) {
             setBusy(true);
             try {
-              const session = await api.startMinutesCheckout(wantedPackPrice.key);
+              const session = await api.startMinutesCheckout(
+                wantedCustomMinutes !== null ? { minutes: wantedCustomMinutes } : wantedPackPrice!.key,
+              );
               window.location.assign(session.authorizationUrl);
               return;
             } catch (checkoutError) {
@@ -171,7 +208,7 @@ function PlanCard() {
           if (wantedTier && !returning && result.plan === "free" && result.configured) {
             setBusy(true);
             try {
-              const session = await api.startCheckout(wantedTier);
+              const session = await api.startCheckout(wantedTier, wantedInterval);
               window.location.assign(session.authorizationUrl);
               return;
             } catch (checkoutError) {
@@ -197,11 +234,11 @@ function PlanCard() {
     void load();
   }, [navigate]);
 
-  const upgrade = async (tier: PurchasePlan) => {
+  const upgrade = async (tier: PurchasePlan, interval: BillingInterval) => {
     setBusy(true);
     setError(null);
     try {
-      const session = await api.startCheckout(tier);
+      const session = await api.startCheckout(tier, interval);
       window.location.assign(session.authorizationUrl);
     } catch (upgradeError) {
       const message = errorText(upgradeError);
@@ -216,6 +253,20 @@ function PlanCard() {
     setError(null);
     try {
       const session = await api.startMinutesCheckout(pack.key);
+      window.location.assign(session.authorizationUrl);
+    } catch (buyError) {
+      const message = errorText(buyError);
+      setError(message);
+      toast.error(message);
+      setBuying(null);
+    }
+  };
+
+  const buyCustomMinutes = async (minutes: number) => {
+    setBuying("custom");
+    setError(null);
+    try {
+      const session = await api.startMinutesCheckout({ minutes });
       window.location.assign(session.authorizationUrl);
     } catch (buyError) {
       const message = errorText(buyError);
@@ -267,20 +318,40 @@ function PlanCard() {
   const bestPackKey = packs[packs.length - 1]?.key;
   const walletLeft = billing?.wallet?.balanceSeconds ?? 0;
   const status = billing?.subscription ?? null;
-  const canCancel = (plan === "starter" || plan === "power" || plan === "pro") && status?.status === "active";
+  const canCancel =
+    (plan === "starter" || plan === "power" || plan === "power_max" || plan === "pro") &&
+    status?.status === "active";
   const tierPricing =
     plan === "starter" || plan === "pro"
       ? billing?.pricing.starter
       : plan === "power"
         ? billing?.pricing.power
-        : null;
+        : plan === "power_max"
+          ? billing?.pricing.power_max
+          : null;
   const usage = billing?.usage ?? null;
-  const left = usage && !usage.unlimited ? usage.remainingSeconds : null;
+  const left =
+    usage && !usage.unlimited
+      ? listeningLeft({
+          plan,
+          mode: billing?.mode ?? "free",
+          unlimited: usage.unlimited,
+          remainingSeconds: usage.remainingSeconds,
+          wallet: billing?.wallet ?? null,
+        })
+      : null;
+  const planLeft = usage && !usage.unlimited ? Math.max(0, usage.remainingSeconds ?? 0) : null;
   const limitMinutes = usage?.limitSeconds ? Math.max(1, Math.round(usage.limitSeconds / 60)) : null;
   const usedPct =
     usage?.limitSeconds && usage.limitSeconds > 0
       ? Math.min(100, Math.round((usage.usedSeconds / usage.limitSeconds) * 100))
       : 0;
+  const effectiveCycle: BillingInterval = cycle ?? (status?.interval === "annually" ? "annually" : "monthly");
+  const customMin = billing?.pricing.custom.minMinutes ?? 30;
+  const customMax = billing?.pricing.custom.maxMinutes ?? 6000;
+  const customMinutesValue = Math.min(customMax, Math.max(customMin, Math.round(Number(customMinutes) || customMin)));
+  const customRate = billing ? rateForMinutes(billing.pricing, customMinutesValue) : 25;
+  const customNaira = customMinutesValue * customRate;
 
   const summary = loading
     ? "Checking your plan."
@@ -333,14 +404,18 @@ function PlanCard() {
                   <p className="mt-1 text-[12.5px] leading-4 text-faint">
                     {left <= 0
                       ? payg
-                        ? "Your wallet is empty. Buy a pack to keep listening."
+                        ? "Your wallet is empty. Buy minutes to keep listening."
                         : paid
-                          ? `${planName(plan)} listening is finished for this month. It resets at the start of next month.`
-                          : "Your free minutes are finished. Starter Pro and Power User unlock more listening."
+                          ? `${planName(plan)} listening is finished for this month. Top up pay as you go to keep listening, or wait for the monthly reset.`
+                          : "Your free minutes are finished. Paid plans unlock more listening."
                       : payg
                         ? `${formatAllowance(left)} left in your wallet. You are only charged when a recording saves.`
                         : paid
-                          ? `${formatAllowance(left)} left of ${formatAllowance(usage?.limitSeconds ?? 0)} this month.`
+                          ? walletLeft > 0
+                            ? planLeft !== null && planLeft <= 0
+                              ? `${formatAllowance(walletLeft)} left in your wallet. Top up to keep listening.`
+                              : `${formatAllowance(planLeft ?? 0)} left on ${planName(plan)} plus ${formatAllowance(walletLeft)} in your wallet.`
+                            : `${formatAllowance(left)} left of ${formatAllowance(usage?.limitSeconds ?? 0)} this month.`
                           : `${formatAllowance(left)} of free listening left.`}
                   </p>
                 </div>
@@ -350,14 +425,20 @@ function PlanCard() {
               )}
               {billing && tierPricing && (
                 <p className="mt-1 text-[12.5px] text-faint">
-                  {naira.format(tierPricing.naira)} a month, about ${tierPricing.usd}. Billed in{" "}
-                  {billing.pricing.currency === "NGN" ? "Naira" : billing.pricing.currency}.
+                  {(() => {
+                    const interval = status?.interval === "annually" ? "annually" : "monthly";
+                    const price = interval === "annually" ? tierPricing.yearly : tierPricing;
+                    return `${naira.format(price.naira)} a ${cycleLabel(interval)}, about $${price.usd}. Billed in ${
+                      billing.pricing.currency === "NGN" ? "Naira" : billing.pricing.currency
+                    }.${interval === "annually" ? " Listening resets monthly." : ""}`;
+                  })()}
                 </p>
               )}
               {billing && !paid && !payg && (
                 <p className="mt-1 text-[12.5px] leading-4 text-faint">
                   Starter Pro is {naira.format(billing.pricing.starter.naira)} a month, Power User is{" "}
-                  {naira.format(billing.pricing.power.naira)}. Or buy minutes as you go.
+                  {naira.format(billing.pricing.power.naira)}, Power Max is{" "}
+                  {naira.format(billing.pricing.power_max.naira)}. Or buy minutes as you go.
                 </p>
               )}
             </div>
@@ -462,7 +543,7 @@ function PlanCard() {
                     }`}
                     onClick={() => setTab(option)}
                   >
-                    {option === "monthly" ? "Monthly" : "Pay as you go"}
+                    {option === "monthly" ? "Plans" : "Pay as you go"}
                   </button>
                 );
               })}
@@ -472,16 +553,17 @@ function PlanCard() {
           {activeTab === "payg" ? (
             <>
               <div className="mt-4 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] text-soft">
-                <span className="font-medium text-ink">No subscription.</span>
+                <span className="font-medium text-ink">Works alone or on top of a plan.</span>
                 <span className="h-1 w-1 rounded-full bg-line-strong" aria-hidden="true" />
                 <span>Minutes never expire.</span>
                 <span className="h-1 w-1 rounded-full bg-line-strong" aria-hidden="true" />
                 <span>You only pay when a recording saves.</span>
               </div>
 
-              {billing.mode === "monthly" && (
+              {paid && (
                 <div className="mt-3 rounded-xl border border-line bg-raised-2 px-3 py-2.5 text-[13px] leading-5 text-soft">
-                  You are on {planName(plan)}. Pay as you go turns on when your plan ends.
+                  You are on {planName(plan)}. Your plan time is used first each month, and your wallet covers any
+                  extra minutes after that.
                 </div>
               )}
 
@@ -519,7 +601,7 @@ function PlanCard() {
                         type="button"
                         className={`btn btn-sm mt-4 w-full ${best ? "btn-primary" : "btn-line"}`}
                         onClick={() => void buyMinutes(pack)}
-                        disabled={Boolean(buying) || busy || !billing.configured || billing.mode === "monthly"}
+                        disabled={Boolean(buying) || busy || !billing.configured}
                       >
                         {buying === pack.key ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
                         Buy {pack.minutes.toLocaleString("en-NG")} minutes
@@ -529,37 +611,141 @@ function PlanCard() {
                 })}
               </div>
 
+              <div className="mt-3 rounded-2xl border border-line bg-raised p-4 sm:p-5">
+                <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[15px] font-semibold text-ink">Choose your own minutes</p>
+                    <p className="mt-0.5 text-[12.5px] leading-4 text-soft">
+                      Pick any amount from {customMin.toLocaleString("en-NG")} to{" "}
+                      {customMax.toLocaleString("en-NG")} minutes. The rate drops as the pack gets bigger.
+                    </p>
+                    <div className="mt-3 flex items-center gap-3">
+                      <input
+                        type="range"
+                        min={customMin}
+                        max={customMax}
+                        step={10}
+                        value={customMinutesValue}
+                        onChange={(event) => setCustomMinutes(Number(event.target.value))}
+                        className="h-1.5 w-full accent-[var(--accent)]"
+                        aria-label="Minutes to buy"
+                      />
+                      <input
+                        type="number"
+                        min={customMin}
+                        max={customMax}
+                        value={customMinutes}
+                        onChange={(event) => setCustomMinutes(Number(event.target.value))}
+                        onBlur={() => setCustomMinutes(customMinutesValue)}
+                        className="w-24 rounded-lg border border-line bg-paper px-2.5 py-1.5 text-right text-[13px] text-ink"
+                        aria-label="Minutes"
+                      />
+                    </div>
+                    <p className="mt-2 text-[12px] leading-4 text-faint">
+                      {billing.pricing.custom.ladder
+                        .map(
+                          (step) =>
+                            `${naira.format(step.perMinuteNaira)}/min from ${step.fromMinutes.toLocaleString("en-NG")} min`,
+                        )
+                        .join(" · ")}
+                    </p>
+                  </div>
+                  <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center lg:flex-col lg:items-end">
+                    <div className="text-right">
+                      <p className="text-[20px] font-semibold tracking-[-0.03em] text-ink">
+                        {naira.format(customNaira)}
+                      </p>
+                      <p className="text-[12px] text-faint">
+                        {naira.format(customRate)} a minute for {customMinutesValue.toLocaleString("en-NG")} minutes
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-line btn-sm w-full sm:w-auto"
+                      onClick={() => void buyCustomMinutes(customMinutesValue)}
+                      disabled={Boolean(buying) || busy || !billing.configured}
+                    >
+                      {buying === "custom" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                      Buy {customMinutesValue.toLocaleString("en-NG")} minutes
+                    </button>
+                  </div>
+                </div>
+              </div>
+
               <p className="mt-3 text-[12px] leading-4 text-faint">
                 Pay as you go covers listening. Branded PDF, AI follow-up drafts, calendar, Jira, and organisation
-                Ask stay on monthly plans.
+                Ask stay on monthly or yearly plans.
               </p>
             </>
           ) : (
             <>
-              <div className="mt-5 flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between">
-                <p className="text-[14px] font-medium text-ink">Monthly plans</p>
-                <p className="text-[12.5px] text-faint">For people who record most weeks. Cancels anytime.</p>
+              <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <p className="text-[14px] font-medium text-ink">
+                    {effectiveCycle === "annually" ? "Yearly plans" : "Monthly plans"}
+                  </p>
+                  <p className="mt-0.5 text-[12.5px] text-faint">
+                    {effectiveCycle === "annually"
+                      ? `Pay once a year and save two months. Listening resets every month.`
+                      : "For people who record most weeks. Cancel anytime."}
+                  </p>
+                </div>
+                <div
+                  className="inline-flex w-full rounded-xl border border-line bg-raised-2 p-1 sm:w-auto"
+                  role="group"
+                  aria-label="Billing cycle"
+                >
+                  {(["monthly", "annually"] as const).map((option) => {
+                    const active = effectiveCycle === option;
+                    return (
+                      <button
+                        key={option}
+                        type="button"
+                        aria-pressed={active}
+                        className={`flex-1 rounded-lg px-3.5 py-2 text-[12.5px] transition-colors sm:flex-none ${
+                          active ? "bg-accent font-semibold text-accent-ink" : "font-medium text-muted hover:text-ink"
+                        }`}
+                        onClick={() => setCycle(option)}
+                      >
+                        {option === "monthly" ? "Monthly" : "Yearly · save 2 months"}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-              <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 {[
                   {
                     key: "starter" as const,
                     label: "Starter Pro",
-                    usd: billing.pricing.starter.usd,
-                    naira: billing.pricing.starter.naira,
-                    hours: "10 hours a month",
+                    pricing: billing.pricing.starter,
+                    hours: "20 hours a month",
                     features: ["Branded PDF and AI follow-ups", "Calendar and Jira"],
                   },
                   {
                     key: "power" as const,
                     label: "Power User",
-                    usd: billing.pricing.power.usd,
-                    naira: billing.pricing.power.naira,
-                    hours: "25 hours a month",
+                    pricing: billing.pricing.power,
+                    hours: "35 hours a month",
                     features: ["Everything in Starter Pro", "Best for daily recording"],
                   },
+                  {
+                    key: "power_max" as const,
+                    label: "Power Max",
+                    pricing: billing.pricing.power_max,
+                    hours: "50 hours a month",
+                    features: [
+                      "Everything in Power User",
+                      "Live words on Scribe v3, highest accuracy",
+                      "Best for Pidgin and mixed-language meetings",
+                    ],
+                  },
                 ].map((option) => {
-                  const current = plan === option.key;
+                  const current =
+                    plan === option.key &&
+                    (status?.interval ?? "monthly") === effectiveCycle &&
+                    status?.status === "active";
+                  const price = effectiveCycle === "annually" ? option.pricing.yearly : option.pricing;
                   return (
                     <div
                       key={option.key}
@@ -569,12 +755,18 @@ function PlanCard() {
                     >
                       <div className="flex items-start justify-between gap-2">
                         <p className="text-[15px] font-semibold text-ink">{option.label}</p>
-                        <span className="chip text-muted">${option.usd}</span>
+                        <span className="chip text-muted">
+                          ${price.usd}
+                          {effectiveCycle === "annually" ? "/yr" : ""}
+                        </span>
                       </div>
                       <p className="mt-1.5 text-[17px] font-semibold text-ink">
-                        {naira.format(option.naira)} a month
+                        {naira.format(price.naira)} a {effectiveCycle === "annually" ? "year" : "month"}
                       </p>
-                      <p className="mt-0.5 text-[12.5px] text-faint">{option.hours}</p>
+                      <p className="mt-0.5 text-[12.5px] text-faint">
+                        {option.hours}
+                        {effectiveCycle === "annually" ? ", billed yearly" : ""}
+                      </p>
                       <ul className="mt-3 space-y-1.5 text-[12.5px] leading-4 text-soft">
                         <li className="flex items-start gap-1.5">
                           <Check className="mt-px h-3.5 w-3.5 flex-none text-accent" />
@@ -599,20 +791,21 @@ function PlanCard() {
                           className={`btn btn-sm mt-4 w-full ${
                             option.key === "starter" ? "btn-primary" : "btn-line"
                           }`}
-                          onClick={() => void upgrade(option.key)}
+                          onClick={() => void upgrade(option.key, effectiveCycle)}
                           disabled={busy || !billing.configured}
                         >
                           {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-                          Upgrade to {option.label}
+                          Choose {option.label}
                         </button>
                       )}
                     </div>
                   );
                 })}
               </div>
-              {payg && (
+              {paid && (
                 <p className="mt-3 text-[12px] leading-4 text-faint">
-                  A monthly plan takes over while it is active. Minutes you already bought stay in your wallet.
+                  You can buy minutes on top of your plan. Plan time is used first, then your wallet covers any extra
+                  minutes.
                 </p>
               )}
             </>

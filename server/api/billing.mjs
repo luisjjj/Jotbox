@@ -16,37 +16,52 @@ import {
   ENTERPRISE_PLAN_KEY,
   LEGACY_PRO_PLAN_KEY,
   PAID_PLAN_KEYS,
+  POWER_MAX_PLAN_KEY,
   POWER_PLAN_KEY,
   STARTER_PLAN_KEY,
   isPurchasePlan,
 } from "./plan-keys.mjs";
-import { findMinutePack, minutePackList } from "./minute-packs.mjs";
+import {
+  CUSTOM_LADDER,
+  CUSTOM_MAX_MINUTES,
+  CUSTOM_MIN_MINUTES,
+  findMinutePack,
+  minutePackList,
+  resolveMinutePack,
+} from "./minute-packs.mjs";
 import { freeAllowanceSeconds } from "./usage.mjs";
 
 /**
- * Pro subscriptions.
+ * Paid subscriptions.
  *
- * There are two paid plans, Starter Pro and Power User. Both are priced in US
- * dollars on the site but charged in Naira, because a Paystack plan is tied to
- * one currency. Each Naira amount is set with PAYSTACK_PRO_AMOUNT_NGN or
- * PAYSTACK_POWER_AMOUNT_NGN, or converted from the dollar price with
- * JOTBOX_USD_TO_NGN. A legacy Pro row keeps its original price and allowance.
+ * Starter Pro, Power User and Power Max are priced in US dollars on the site
+ * but charged in Naira, because a Paystack plan is tied to one currency. Each
+ * tier has a monthly and a yearly price; yearly costs ten months and the
+ * listening allowance still resets each month. Each Naira amount is set with
+ * PAYSTACK_*_AMOUNT_NGN (or its _YEARLY_ variant), or converted from the
+ * dollar price with JOTBOX_USD_TO_NGN. A legacy Pro row keeps its original
+ * price and allowance.
  *
  * Money is only trusted after Paystack confirms it. The browser return and the
  * webhook both write through the same reference-first ledger, so a retry or a
  * second browser tab cannot buy a second month, and a webhook cannot extend a
- * plan past the period Paystack says was paid for.
+ * plan past the period Paystack says was paid for. Every charge and renewal
+ * plan code is checked against the live Paystack account and the expected
+ * price and cycle, so a test-mode or dead plan cannot renew or grant access.
  */
 
 const PAYSTACK_API = "https://api.paystack.co";
 const STARTER_PRICE_USD = 7;
 const POWER_PRICE_USD = 16;
+const POWER_MAX_PRICE_USD = 30;
+const YEARLY_MONTHS = 10;
 const DEFAULT_NGN_PER_USD = 1400;
 const PAYSTACK_TIMEOUT_MS = 20_000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const CHECKOUT_CREATING_MS = 90 * 1000;
 const MAX_CHECKOUTS_PER_HOUR = 12;
 const MAX_PERIOD_DAYS = 32;
+const MAX_ANNUAL_PERIOD_DAYS = 370;
 const ACTIVE_GRACE_DAYS = 1;
 const ATTENTION_GRACE_DAYS = 2;
 const RECONCILE_AFTER_MS = 10 * 60 * 1000;
@@ -60,8 +75,24 @@ function positiveNumber(value, fallback) {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
-function purchaseTier({ key, label, usd, amountEnv, planCodeEnv, ngnPerUsd, env }) {
+export function parseInterval(value) {
+  const raw = String(value ?? "").trim().toLowerCase();
+  if (!raw) return null;
+  if (raw === "monthly" || raw === "month") return "monthly";
+  if (raw === "annually" || raw === "annual" || raw === "yearly" || raw === "year") return "annually";
+  return null;
+}
+
+export function storedInterval(value, fallback = "monthly") {
+  return parseInterval(value) ?? fallback;
+}
+
+function purchaseTier({ key, label, usd, amountEnv, planCodeEnv, yearly, ngnPerUsd, env }) {
   const naira = Math.round(positiveNumber(env[amountEnv], usd * ngnPerUsd));
+  const yearlyUsd = yearly?.usd ?? usd * YEARLY_MONTHS;
+  const yearlyNaira = Math.round(
+    positiveNumber(env[yearly?.amountEnv], yearly?.naira ?? naira * YEARLY_MONTHS),
+  );
   return {
     key,
     label,
@@ -69,6 +100,12 @@ function purchaseTier({ key, label, usd, amountEnv, planCodeEnv, ngnPerUsd, env 
     naira,
     amountKobo: naira * 100,
     planCode: env[planCodeEnv]?.trim() || "",
+    yearly: {
+      usd: yearlyUsd,
+      naira: yearlyNaira,
+      amountKobo: yearlyNaira * 100,
+      planCode: env[yearly?.planCodeEnv]?.trim() || "",
+    },
   };
 }
 
@@ -81,6 +118,10 @@ export function billingConfig(env = process.env) {
     usd: STARTER_PRICE_USD,
     amountEnv: "PAYSTACK_PRO_AMOUNT_NGN",
     planCodeEnv: "PAYSTACK_PLAN_CODE",
+    yearly: {
+      amountEnv: "PAYSTACK_PRO_YEARLY_AMOUNT_NGN",
+      planCodeEnv: "PAYSTACK_STARTER_YEARLY_PLAN_CODE",
+    },
     ngnPerUsd,
     env,
   });
@@ -90,6 +131,23 @@ export function billingConfig(env = process.env) {
     usd: POWER_PRICE_USD,
     amountEnv: "PAYSTACK_POWER_AMOUNT_NGN",
     planCodeEnv: "PAYSTACK_POWER_PLAN_CODE",
+    yearly: {
+      amountEnv: "PAYSTACK_POWER_YEARLY_AMOUNT_NGN",
+      planCodeEnv: "PAYSTACK_POWER_YEARLY_PLAN_CODE",
+    },
+    ngnPerUsd,
+    env,
+  });
+  const powerMax = purchaseTier({
+    key: POWER_MAX_PLAN_KEY,
+    label: "Power Max",
+    usd: POWER_MAX_PRICE_USD,
+    amountEnv: "PAYSTACK_POWER_MAX_AMOUNT_NGN",
+    planCodeEnv: "PAYSTACK_POWER_MAX_PLAN_CODE",
+    yearly: {
+      amountEnv: "PAYSTACK_POWER_MAX_YEARLY_AMOUNT_NGN",
+      planCodeEnv: "PAYSTACK_POWER_MAX_YEARLY_PLAN_CODE",
+    },
     ngnPerUsd,
     env,
   });
@@ -104,9 +162,10 @@ export function billingConfig(env = process.env) {
     ngnPerUsd,
     configured: Boolean(secret),
     live: secret.startsWith("sk_live_"),
-    tiers: { [STARTER_PLAN_KEY]: starter, [POWER_PLAN_KEY]: power },
+    tiers: { [STARTER_PLAN_KEY]: starter, [POWER_PLAN_KEY]: power, [POWER_MAX_PLAN_KEY]: powerMax },
     starter,
     power,
+    powerMax,
   };
 }
 
@@ -116,16 +175,43 @@ export function tierConfig(config, tier) {
   return found;
 }
 
+export function cycleTier(tier, interval = "monthly") {
+  const cycle = storedInterval(interval);
+  if (cycle === "annually") {
+    return {
+      ...tier,
+      interval: "annually",
+      usd: tier.yearly.usd,
+      naira: tier.yearly.naira,
+      amountKobo: tier.yearly.amountKobo,
+      planCode: tier.yearly.planCode,
+    };
+  }
+  return { ...tier, interval: "monthly" };
+}
+
 function publicPricing(config = billingConfig()) {
+  const tierPrice = (tier) => ({
+    usd: tier.usd,
+    naira: tier.naira,
+    yearly: { usd: tier.yearly.usd, naira: tier.yearly.naira },
+  });
   return {
     usd: config.usd,
     naira: config.naira,
     ngnPerUsd: config.ngnPerUsd,
     currency: config.currency,
     interval: config.interval,
-    starter: { usd: config.starter.usd, naira: config.starter.naira },
-    power: { usd: config.power.usd, naira: config.power.naira },
+    starter: tierPrice(config.starter),
+    power: tierPrice(config.power),
+    power_max: tierPrice(config.powerMax),
+    yearlyMonths: YEARLY_MONTHS,
     packs: minutePackList(process.env, config.ngnPerUsd),
+    custom: {
+      minMinutes: CUSTOM_MIN_MINUTES,
+      maxMinutes: CUSTOM_MAX_MINUTES,
+      ladder: CUSTOM_LADDER,
+    },
   };
 }
 
@@ -186,7 +272,10 @@ function publicOrigin(req) {
 const planChecks = new Map();
 
 async function planMatches(code, config) {
-  const cacheKey = `${code}:${config.amountKobo}:${config.currency}:${config.interval}`;
+  if (!code) return false;
+  const interval = parseInterval(config.interval);
+  if (!interval) return false;
+  const cacheKey = `${code}:${config.amountKobo}:${config.currency}:${interval}`;
   const checkedAt = planChecks.get(cacheKey);
   if (checkedAt && Date.now() - checkedAt < PLAN_CHECK_MS) return true;
 
@@ -199,20 +288,22 @@ async function planMatches(code, config) {
   }
 
   const matches =
+    (!plan?.plan_code || plan.plan_code === code) &&
     currencyOf(plan?.currency) === config.currency &&
     numberOrNull(plan?.amount) === config.amountKobo &&
-    String(plan?.interval || "").toLowerCase() === config.interval;
+    String(plan?.interval || "").toLowerCase() === interval;
   if (matches) planChecks.set(cacheKey, Date.now());
   return matches;
 }
 
 async function ensurePlan(config, tier = config.starter) {
-  const price = { ...config, amountKobo: tier.amountKobo, currency: config.currency, interval: config.interval };
+  const interval = storedInterval(tier.interval ?? config.interval);
+  const price = { ...config, amountKobo: tier.amountKobo, currency: config.currency, interval };
   if (tier.planCode) {
     if (!(await planMatches(tier.planCode, price))) {
       throw new HttpError(
         503,
-        `The Paystack plan code for ${tier.label} does not match the current price. Update it or remove it.`,
+        `The Paystack plan code for ${tier.label} does not match the current price or billing cycle. Update it or remove it.`,
       );
     }
     return tier.planCode;
@@ -221,16 +312,16 @@ async function ensurePlan(config, tier = config.starter) {
   const cached = await query(
     `select code, currency, amount, interval
        from billing_plans
-      where provider = 'paystack' and plan_key = $1
+      where provider = 'paystack' and plan_key = $1 and interval = $2
       limit 1`,
-    [tier.key],
+    [tier.key, interval],
   );
   const row = cached.rows[0];
   if (
     row &&
     row.currency === config.currency &&
     Number(row.amount) === tier.amountKobo &&
-    row.interval === config.interval &&
+    storedInterval(row.interval) === interval &&
     (await planMatches(row.code, price))
   ) {
     return row.code;
@@ -239,8 +330,8 @@ async function ensurePlan(config, tier = config.starter) {
   const plan = await paystack("/plan", {
     method: "POST",
     body: JSON.stringify({
-      name: `JotBox ${tier.label} ${config.currency} ${tier.naira} monthly`,
-      interval: config.interval,
+      name: `JotBox ${tier.label} ${config.currency} ${tier.naira} ${interval === "annually" ? "yearly" : "monthly"}`,
+      interval,
       amount: tier.amountKobo,
       currency: config.currency,
     }),
@@ -251,23 +342,27 @@ async function ensurePlan(config, tier = config.starter) {
   await query(
     `insert into billing_plans (provider, plan_key, code, currency, amount, interval)
      values ('paystack', $1, $2, $3, $4, $5)
-     on conflict (provider, plan_key) do update
+     on conflict (provider, plan_key, interval) do update
        set code = excluded.code,
            currency = excluded.currency,
            amount = excluded.amount,
            interval = excluded.interval,
            created_at = now()`,
-    [tier.key, code, config.currency, tier.amountKobo, config.interval],
+    [tier.key, code, config.currency, tier.amountKobo, interval],
   );
   return code;
 }
 
-async function knownPlanCode(config, planKey = LEGACY_PRO_PLAN_KEY) {
+async function knownPlanCode(config, planKey = LEGACY_PRO_PLAN_KEY, interval = "monthly") {
+  const cycle = storedInterval(interval);
   const tier = config.tiers?.[planKey];
-  if (tier?.planCode) return tier.planCode;
+  if (tier) {
+    const priced = cycleTier(tier, cycle);
+    if (priced.planCode) return priced.planCode;
+  }
   const cached = await query(
-    "select code from billing_plans where provider = 'paystack' and plan_key = $1 limit 1",
-    [planKey],
+    "select code from billing_plans where provider = 'paystack' and plan_key = $1 and interval = $2 limit 1",
+    [planKey, cycle],
   );
   return cached.rows[0]?.code ?? null;
 }
@@ -289,12 +384,14 @@ function currencyOf(value) {
 
 /**
  * Clamp a paid period so a stale, replayed, or buggy event cannot hand out
- * years of Pro. An unexpired period already on file is never shortened.
+ * years of access. An unexpired period already on file is never shortened.
+ * Yearly plans get a longer cap than monthly ones.
  */
-export function clampPeriodEnd(value, now = Date.now(), existingEnd = null) {
+export function clampPeriodEnd(value, now = Date.now(), existingEnd = null, interval = "monthly") {
+  const annual = storedInterval(interval) === "annually";
   const proposed = dateOrNull(value)?.getTime();
-  const cap = now + MAX_PERIOD_DAYS * DAY_MS;
-  const fallback = now + 30 * DAY_MS;
+  const cap = now + (annual ? MAX_ANNUAL_PERIOD_DAYS : MAX_PERIOD_DAYS) * DAY_MS;
+  const fallback = now + (annual ? 365 : 30) * DAY_MS;
   const bounded = Math.min(proposed ?? fallback, cap);
   const keep = existingEnd && existingEnd > now ? existingEnd : 0;
   return new Date(Math.min(Math.max(bounded, keep), cap));
@@ -307,18 +404,19 @@ export function isEntitled(row, now = Date.now()) {
   if (row.plan_key === ENTERPRISE_PLAN_KEY && row.status === "active") return true;
   const end = dateOrNull(row.current_period_end || row.next_payment_at)?.getTime() ?? null;
   const recent = dateOrNull(row.updated_at || row.started_at)?.getTime() ?? null;
+  const maxDays = storedInterval(row.interval) === "annually" ? MAX_ANNUAL_PERIOD_DAYS : MAX_PERIOD_DAYS;
 
   if (row.status === "active") {
     if (end) return now < end + ACTIVE_GRACE_DAYS * DAY_MS;
-    return recent ? now < recent + (MAX_PERIOD_DAYS + ACTIVE_GRACE_DAYS) * DAY_MS : true;
+    return recent ? now < recent + (maxDays + ACTIVE_GRACE_DAYS) * DAY_MS : true;
   }
   if (row.status === "attention") {
     if (end) return now < end + ATTENTION_GRACE_DAYS * DAY_MS;
-    return recent ? now < recent + (MAX_PERIOD_DAYS + ATTENTION_GRACE_DAYS) * DAY_MS : true;
+    return recent ? now < recent + (maxDays + ATTENTION_GRACE_DAYS) * DAY_MS : true;
   }
   if (row.status === "non-renewing") {
     if (end) return now < end + ACTIVE_GRACE_DAYS * DAY_MS;
-    return recent ? now < recent + (MAX_PERIOD_DAYS + ACTIVE_GRACE_DAYS) * DAY_MS : true;
+    return recent ? now < recent + (maxDays + ACTIVE_GRACE_DAYS) * DAY_MS : true;
   }
   if (row.status === "cancelled") {
     return Boolean(end && now < end);
@@ -354,6 +452,7 @@ export async function isProUser(userId) {
 export function planOf(row, now = Date.now()) {
   if (!isEntitled(row, now)) return "free";
   if (row.plan_key === ENTERPRISE_PLAN_KEY) return "enterprise";
+  if (row.plan_key === POWER_MAX_PLAN_KEY) return "power_max";
   if (row.plan_key === POWER_PLAN_KEY) return "power";
   if (row.plan_key === STARTER_PLAN_KEY) return "starter";
   return LEGACY_PRO_PLAN_KEY;
@@ -417,15 +516,17 @@ async function saveSubscription(input, client = null) {
     }
 
     const existingEnd = dateOrNull(existing?.current_period_end || existing?.next_payment_at)?.getTime() ?? null;
+    const interval = storedInterval(input.interval ?? existing?.interval);
+    const maxDays = interval === "annually" ? MAX_ANNUAL_PERIOD_DAYS : MAX_PERIOD_DAYS;
     const isEnding = input.status === "cancelled" || input.status === "non-renewing";
     const periodEnd = isEnding
       ? new Date(
           Math.min(
             Math.max(existingEnd ?? 0, dateOrNull(input.nextPaymentAt)?.getTime() ?? 0, now),
-            now + MAX_PERIOD_DAYS * DAY_MS,
+            now + maxDays * DAY_MS,
           ),
         )
-      : clampPeriodEnd(input.nextPaymentAt, now, existingEnd);
+      : clampPeriodEnd(input.nextPaymentAt, now, existingEnd, interval);
     const periodStart = dateOrNull(input.startedAt) || dateOrNull(existing?.current_period_start) || new Date(now);
 
     const result = await db.query(
@@ -466,7 +567,7 @@ async function saveSubscription(input, client = null) {
         input.status,
         currencyOf(input.currency) || "NGN",
         numberOrNull(input.amount) ?? 0,
-        input.interval || "monthly",
+        interval,
         input.customerCode ?? null,
         input.reference ?? null,
         periodEnd,
@@ -526,7 +627,14 @@ async function resolveUserId({ metadata, customer, subscriptionCode }) {
 
 function shapeEvent(data) {
   const subscription = data?.subscription && typeof data.subscription === "object" ? data.subscription : {};
-  const plan = data?.plan && typeof data.plan === "object" ? data.plan : {};
+  const planFromSubscription =
+    subscription?.plan && typeof subscription.plan === "object" ? subscription.plan : null;
+  const plan =
+    data?.plan && typeof data.plan === "object"
+      ? data.plan
+      : planFromSubscription && typeof planFromSubscription === "object"
+        ? planFromSubscription
+        : {};
   return {
     subscription,
     plan,
@@ -561,6 +669,14 @@ export function validPaidCharge(data, { existing, config, planCode, checkout = n
   const currency = currencyOf(data?.currency || shaped.plan.currency);
   const expectedCurrency = currencyOf(checkout?.currency || existing?.currency || config.currency);
   if (currency !== "NGN" || currency !== expectedCurrency) return false;
+
+  const rawInterval = shaped.plan.interval || data?.interval;
+  if (rawInterval) {
+    const chargedInterval = parseInterval(rawInterval);
+    if (!chargedInterval) return false;
+    const expectedInterval = storedInterval(checkout?.interval || existing?.interval || tier?.interval || config.interval);
+    if (chargedInterval !== expectedInterval) return false;
+  }
 
   const amount = numberOrNull(data?.amount ?? shaped.plan.amount);
   if (amount === null) return false;
@@ -637,24 +753,101 @@ async function recordTransaction(client, input) {
   return result.rows[0] ?? null;
 }
 
-async function planKeyForCode(code, config) {
+function planKeyForTierCode(code, config) {
   if (!code) return null;
-  if (config.power?.planCode === code) return POWER_PLAN_KEY;
-  if (config.starter?.planCode === code) return STARTER_PLAN_KEY;
+  for (const tier of Object.values(config.tiers ?? {})) {
+    if (tier?.planCode === code || tier?.yearly?.planCode === code) return tier.key;
+  }
+  if (config.starter?.planCode === code || config.starter?.yearly?.planCode === code) return STARTER_PLAN_KEY;
+  if (config.power?.planCode === code || config.power?.yearly?.planCode === code) return POWER_PLAN_KEY;
+  if (config.powerMax?.planCode === code || config.powerMax?.yearly?.planCode === code) return POWER_MAX_PLAN_KEY;
+  return null;
+}
+
+async function planRowByCode(code) {
+  if (!code) return null;
   const found = await query(
-    "select plan_key from billing_plans where provider = 'paystack' and code = $1 limit 1",
+    `select plan_key, code, currency, amount, interval
+       from billing_plans
+      where provider = 'paystack' and code = $1
+      order by created_at desc
+      limit 1`,
     [code],
   );
-  return found.rows[0]?.plan_key ?? null;
+  return found.rows[0] ?? null;
+}
+
+async function planKeyForCode(code, config) {
+  if (!code) return null;
+  const fromConfig = planKeyForTierCode(code, config);
+  if (fromConfig) return fromConfig;
+  const found = await planRowByCode(code);
+  return found?.plan_key ?? null;
 }
 
 export function planKeyForCharge({ metadata, checkout, existing, chargePlanCode, config }) {
   if (PAID_PLAN_KEYS.includes(metadata?.plan_key)) return metadata.plan_key;
   if (PAID_PLAN_KEYS.includes(checkout?.plan_key)) return checkout.plan_key;
   if (PAID_PLAN_KEYS.includes(existing?.plan_key)) return existing.plan_key;
-  if (chargePlanCode && config.power?.planCode === chargePlanCode) return POWER_PLAN_KEY;
-  if (chargePlanCode && config.starter?.planCode === chargePlanCode) return STARTER_PLAN_KEY;
+  if (chargePlanCode) {
+    const fromConfig = planKeyForTierCode(chargePlanCode, config);
+    if (fromConfig) return fromConfig;
+  }
   return null;
+}
+
+/**
+ * Renewals and first payments must point at a live Paystack plan with the
+ * expected amount, currency and billing cycle. A test-mode plan code, a dead
+ * plan, or a charge for a different price is refused before it can grant or
+ * extend access. Legacy Pro rows are validated against the amount and cycle on
+ * file, so the existing grandfathered subscriber keeps renewing normally.
+ */
+async function livePlanGuard({ chargeCode, fallbackCode, checkout, existing, planKey, config }) {
+  const expectedCode = checkout?.plan_code || existing?.plan_code || null;
+  let terms = null;
+  if (checkout?.plan_code && Number(checkout.amount) > 0) {
+    terms = {
+      amountKobo: Number(checkout.amount),
+      currency: checkout.currency || config.currency,
+      interval: storedInterval(checkout.interval),
+    };
+  } else if (existing?.plan_code && Number(existing.amount) > 0) {
+    terms = {
+      amountKobo: Number(existing.amount),
+      currency: existing.currency || config.currency,
+      interval: storedInterval(existing.interval),
+    };
+  } else {
+    const tier = planKey ? config.tiers?.[planKey] : null;
+    if (tier) {
+      const cycle = storedInterval(checkout?.interval ?? existing?.interval ?? "monthly");
+      const priced = cycleTier(tier, cycle);
+      terms = { amountKobo: priced.amountKobo, currency: config.currency, interval: priced.interval };
+    }
+  }
+
+  const code = String(chargeCode || expectedCode || fallbackCode || "").trim();
+  if (!code) return { ok: false, reason: "missing_plan" };
+  if (expectedCode && code !== expectedCode) return { ok: false, reason: "different_plan" };
+  if (chargeCode && fallbackCode && !checkout && !existing && chargeCode !== fallbackCode) {
+    return { ok: false, reason: "different_plan" };
+  }
+
+  if (!terms) {
+    const row = await planRowByCode(code);
+    if (row && Number(row.amount) > 0) {
+      terms = {
+        amountKobo: Number(row.amount),
+        currency: row.currency || config.currency,
+        interval: storedInterval(row.interval),
+      };
+    }
+  }
+  if (!terms) return { ok: false, reason: "dead_plan" };
+
+  if (!(await planMatches(code, terms))) return { ok: false, reason: "dead_plan" };
+  return { ok: true, code };
 }
 
 async function applyVerifiedTransaction(
@@ -671,6 +864,16 @@ async function applyVerifiedTransaction(
     planKeyForCharge({ metadata, checkout, existing, chargePlanCode, config }) ||
     (await planKeyForCode(chargePlanCode, config)) ||
     LEGACY_PRO_PLAN_KEY;
+  const rawChargeCode = shaped.plan.plan_code || transaction?.plan_code || null;
+  const guard = await livePlanGuard({
+    chargeCode: rawChargeCode,
+    fallbackCode: planCode,
+    checkout,
+    existing,
+    planKey,
+    config,
+  });
+  if (!guard.ok) return { applied: false, reason: guard.reason };
   if (!validPaidCharge(transaction, { existing, config, planCode, checkout, tier: config.tiers?.[planKey] })) {
     return { applied: false, reason: "not_a_paid_charge" };
   }
@@ -706,7 +909,7 @@ async function applyVerifiedTransaction(
         emailToken: shaped.emailToken,
         amount: transaction?.amount,
         currency: transaction?.currency || shaped.plan.currency,
-        interval: shaped.plan.interval || "monthly",
+        interval: storedInterval(shaped.plan.interval || checkout?.interval || "monthly"),
         customerCode: shaped.customer.customer_code || transaction?.customer_code || null,
         reference,
         nextPaymentAt: shaped.nextPaymentAt,
@@ -723,7 +926,12 @@ async function applyVerifiedTransaction(
       "update billing_transactions set applied_at = now(), updated_at = now() where provider = 'paystack' and reference = $1",
       [reference],
     );
-    return { applied: true, reason: "", interval: shaped.plan.interval || "monthly", planKey };
+    return {
+      applied: true,
+      reason: "",
+      interval: storedInterval(shaped.plan.interval || checkout?.interval || "monthly"),
+      planKey,
+    };
   });
 
   if (outcome.applied) {
@@ -853,6 +1061,10 @@ async function statusFor(userId, { reconcile = false } = {}) {
       limitSeconds: quota.limitSeconds,
       reservedSeconds: quota.reservedSeconds,
       availableSeconds: quota.availableSeconds,
+      capacitySeconds: quota.capacitySeconds,
+      planRemainingSeconds: quota.planRemainingSeconds,
+      walletSeconds: quota.walletSeconds,
+      exhausted: quota.exhausted,
     },
   };
 }
@@ -867,6 +1079,7 @@ function checkoutView(row, config) {
     authorizationUrl: row.authorization_url,
     reference: row.reference,
     planKey: row.plan_key,
+    interval: storedInterval(row.interval),
     pricing: publicPricing(config),
   };
 }
@@ -880,7 +1093,8 @@ function idempotencyKey(req) {
   return raw;
 }
 
-async function openCheckout(userId, userEmail, req, key, config, tier = config.starter) {
+async function openCheckout(userId, userEmail, req, key, config, tier = cycleTier(config.starter)) {
+  const interval = storedInterval(tier.interval ?? config.interval);
   // Abandoned attempts must not block a fresh checkout, and a key that already
   // failed is allowed to start again with a new Paystack reference.
   await query(
@@ -898,7 +1112,7 @@ async function openCheckout(userId, userEmail, req, key, config, tier = config.s
       key,
     ]);
     const row = byKey.rows[0];
-    if (row && row.plan_key === tier.key) {
+    if (row && row.plan_key === tier.key && storedInterval(row.interval) === interval) {
       if (row.status === "paid") throw new HttpError(409, "You are already on a paid plan. Manage it below.");
       if (row.status === "open" && row.authorization_url) return row;
       if (row.status === "creating" && Date.now() - new Date(row.created_at).getTime() < CHECKOUT_CREATING_MS) {
@@ -912,10 +1126,11 @@ async function openCheckout(userId, userEmail, req, key, config, tier = config.s
       where user_id = $1
         and status in ('creating', 'open')
         and plan_key = $2
+        and interval = $3
         and created_at > now() - interval '30 minutes'
       order by created_at desc
       limit 1`,
-    [userId, tier.key],
+    [userId, tier.key, interval],
   );
   const row = open.rows[0];
   if (row) {
@@ -923,13 +1138,13 @@ async function openCheckout(userId, userEmail, req, key, config, tier = config.s
     throw new HttpError(409, "Your checkout is still being prepared. Try again in a moment.");
   }
 
-  // Only one open checkout can exist per user. Switching tier abandons the
-  // unpaid one rather than sending the person to the wrong plan.
+  // Only one open checkout can exist per user. Switching tier or billing cycle
+  // abandons the unpaid one rather than sending the person to the wrong plan.
   await query(
     `update billing_checkouts
         set status = 'expired', updated_at = now()
-      where user_id = $1 and status in ('creating', 'open') and plan_key <> $2`,
-    [userId, tier.key],
+      where user_id = $1 and status in ('creating', 'open') and (plan_key <> $2 or interval <> $3)`,
+    [userId, tier.key, interval],
   );
 
   const recent = await query(
@@ -945,18 +1160,18 @@ async function openCheckout(userId, userEmail, req, key, config, tier = config.s
   let inserted;
   try {
     inserted = await query(
-      `insert into billing_checkouts (reference, user_id, idempotency_key, amount, currency, plan_code, plan_key)
-       values ($1, $2, $3, $4, $5, $6, $7)
+      `insert into billing_checkouts (reference, user_id, idempotency_key, amount, currency, plan_code, plan_key, interval)
+       values ($1, $2, $3, $4, $5, $6, $7, $8)
        returning *`,
-      [reference, userId, key, tier.amountKobo, config.currency, planCode, tier.key],
+      [reference, userId, key, tier.amountKobo, config.currency, planCode, tier.key, interval],
     );
   } catch (error) {
     if (error?.code === "23505") {
       const again = await query(
         `select * from billing_checkouts
-          where user_id = $1 and status in ('creating', 'open') and plan_key = $2
+          where user_id = $1 and status in ('creating', 'open') and plan_key = $2 and interval = $3
           order by created_at desc limit 1`,
-        [userId, tier.key],
+        [userId, tier.key, interval],
       );
       if (again.rows[0]?.status === "open" && again.rows[0]?.authorization_url) return again.rows[0];
       throw new HttpError(409, "Your checkout is still being prepared. Try again in a moment.");
@@ -978,6 +1193,7 @@ async function openCheckout(userId, userEmail, req, key, config, tier = config.s
         metadata: {
           user_id: userId,
           plan_key: tier.key,
+          interval,
           reference,
           source: "jotbox",
         },
@@ -1006,8 +1222,16 @@ async function checkout(req, res) {
   const body = await readJson(req, 4_000);
   const requested = typeof body?.tier === "string" && body.tier.trim() ? body.tier.trim() : STARTER_PLAN_KEY;
   if (!isPurchasePlan(requested)) throw new HttpError(400, "That plan is not available.");
+  let interval = "monthly";
+  if (body?.interval !== undefined && body?.interval !== null && String(body.interval).trim() !== "") {
+    const parsed = parseInterval(body.interval);
+    if (!parsed) throw new HttpError(400, "Choose monthly or yearly billing.");
+    interval = parsed;
+  } else if (body?.yearly === true) {
+    interval = "annually";
+  }
   const config = billingConfig();
-  const tier = tierConfig(config, requested);
+  const tier = cycleTier(tierConfig(config, requested), interval);
   const existing = await getSubscription(user.id);
   if (isEntitled(existing)) {
     throw new HttpError(409, "You are already on a paid plan. Manage it below.");
@@ -1030,6 +1254,9 @@ async function applyMinutePurchase(transaction, userId, { config, checkout = nul
   const pack = findMinutePack(metadata?.pack_key || checkout?.pack_key, process.env, config.ngnPerUsd);
   if (!pack) return { applied: false, reason: "not_a_minute_pack" };
   if (checkout?.pack_key && checkout.pack_key !== pack.key) {
+    return { applied: false, reason: "not_a_minute_pack" };
+  }
+  if (pack.custom && metadata?.minutes !== undefined && Number(metadata.minutes) !== pack.minutes) {
     return { applied: false, reason: "not_a_minute_pack" };
   }
   const expected = Number(checkout?.amount) || pack.amountKobo;
@@ -1223,12 +1450,8 @@ async function minutesCheckout(req, res) {
   const { user } = await requireSession(req);
   const body = await readJson(req, 4_000);
   const config = billingConfig();
-  const pack = findMinutePack(body?.pack, process.env, config.ngnPerUsd);
-  if (!pack) throw new HttpError(400, "That pack is not available.");
-  const existing = await getSubscription(user.id);
-  if (isEntitled(existing)) {
-    throw new HttpError(409, "Your monthly plan is active. Switch to pay as you go when it ends.");
-  }
+  const pack = resolveMinutePack(body?.pack ?? body?.minutes, process.env, config.ngnPerUsd);
+  if (!pack) throw new HttpError(400, "That minute pack is not available.");
 
   const key = idempotencyKey(req);
   const row = await openMinutesCheckout(user.id, user.email, req, key, config, pack);
@@ -1282,7 +1505,11 @@ async function verify(req, res) {
 
   const existing = await getSubscription(user.id);
   const applied = await applyVerifiedTransaction(transaction, user.id, {
-    planCode: await knownPlanCode(config, checkout?.plan_key || LEGACY_PRO_PLAN_KEY),
+    planCode: await knownPlanCode(
+      config,
+      checkout?.plan_key || LEGACY_PRO_PLAN_KEY,
+      storedInterval(checkout?.interval),
+    ),
     config,
     existing,
     checkout,
@@ -1290,8 +1517,16 @@ async function verify(req, res) {
     source: "verify",
   });
 
-  if (!applied.applied && applied.reason === "not_a_paid_charge") {
-    throw new HttpError(402, "That payment is not a JotBox plan payment, so no plan was switched on.");
+  if (!applied.applied) {
+    if (applied.reason === "dead_plan" || applied.reason === "different_plan" || applied.reason === "missing_plan") {
+      throw new HttpError(
+        402,
+        "That payment is not tied to a live JotBox plan at the right price, so no plan was switched on.",
+      );
+    }
+    if (applied.reason === "not_a_paid_charge") {
+      throw new HttpError(402, "That payment is not a JotBox plan payment, so no plan was switched on.");
+    }
   }
 
   sendJson(res, 200, { ...(await statusFor(user.id)), payment: "success" });
@@ -1409,6 +1644,7 @@ async function reconcileUser(userId, { force = false } = {}) {
   const existing = await getSubscription(userId);
   const checkouts = await recentCheckouts(userId);
   if (!existing && !checkouts.length && !force) return null;
+  if (existing?.provider === "manual") return existing;
   const last = existing?.last_reconciled_at ? new Date(existing.last_reconciled_at).getTime() : 0;
   if (!force && existing && last && Date.now() - last < RECONCILE_AFTER_MS) return existing;
 
@@ -1464,26 +1700,72 @@ async function reconcileUser(userId, { force = false } = {}) {
   if (remote) {
     const status = planStatus(remote.status);
     if (status) {
-      const remotePlanKey =
-        (await planKeyForCode(remote.plan?.plan_code, config)) || current?.plan_key || LEGACY_PRO_PLAN_KEY;
-      await saveSubscription({
-        userId,
-        status,
-        planKey: remotePlanKey,
-        planCode: remote.plan?.plan_code || current?.plan_code || planCode,
-        subscriptionCode: remote.subscription_code || current?.subscription_code,
-        emailToken: remote.email_token || current?.email_token,
-        amount: remote.plan?.amount ?? remote.amount ?? current?.amount,
-        currency: remote.plan?.currency || remote.currency || current?.currency,
-        interval: remote.plan?.interval || current?.interval || "monthly",
-        customerCode: remote.customer?.customer_code || current?.customer_code,
-        reference: current?.reference || verifiedReference,
-        nextPaymentAt: remote.next_payment_date || current?.next_payment_at,
-        startedAt: remote.createdAt || remote.created_at || current?.started_at,
-        eventAt: new Date(),
-        eventId: `jotbox:reconcile:${remote.subscription_code || userId}:${status}`,
-        source: "reconcile",
-      });
+      const remoteCode = String(remote.plan?.plan_code || remote.plan_code || current?.plan_code || planCode || "").trim();
+      const remoteKnownKey = remoteCode ? await planKeyForCode(remoteCode, config) : null;
+      const remotePlanKey = remoteKnownKey || current?.plan_key || LEGACY_PRO_PLAN_KEY;
+      const activeLocal = Boolean(current && isEntitled(current));
+      let allowed = Boolean(remoteCode);
+      if (allowed && activeLocal && current?.plan_code && remoteCode !== current.plan_code) allowed = false;
+      if (allowed && activeLocal && !remoteKnownKey) allowed = false;
+
+      let terms = null;
+      if (allowed) {
+        if (current?.plan_code && remoteCode === current.plan_code && Number(current.amount) > 0) {
+          terms = {
+            amountKobo: Number(current.amount),
+            currency: current.currency || config.currency,
+            interval: storedInterval(current.interval),
+          };
+        } else {
+          const tier = config.tiers?.[remotePlanKey];
+          if (tier) {
+            const cycle = storedInterval(remote.plan?.interval || current?.interval);
+            const priced = cycleTier(tier, cycle);
+            terms = { amountKobo: priced.amountKobo, currency: config.currency, interval: priced.interval };
+          } else {
+            const row = await planRowByCode(remoteCode);
+            if (row && Number(row.amount) > 0) {
+              terms = {
+                amountKobo: Number(row.amount),
+                currency: row.currency || config.currency,
+                interval: storedInterval(row.interval),
+              };
+            }
+          }
+        }
+      }
+      if (allowed && terms) {
+        try {
+          if (!(await planMatches(remoteCode, terms))) allowed = false;
+        } catch {
+          allowed = false;
+        }
+      } else {
+        allowed = false;
+      }
+
+      if (!allowed) {
+        console.warn("[jotbox-billing] reconcile ignored remote plan without a live match", userId, remoteCode || "missing");
+      } else {
+        await saveSubscription({
+          userId,
+          status,
+          planKey: remotePlanKey,
+          planCode: remote.plan?.plan_code || current?.plan_code || planCode,
+          subscriptionCode: remote.subscription_code || current?.subscription_code,
+          emailToken: remote.email_token || current?.email_token,
+          amount: remote.plan?.amount ?? remote.amount ?? current?.amount,
+          currency: remote.plan?.currency || remote.currency || current?.currency,
+          interval: storedInterval(remote.plan?.interval || current?.interval),
+          customerCode: remote.customer?.customer_code || current?.customer_code,
+          reference: current?.reference || verifiedReference,
+          nextPaymentAt: remote.next_payment_date || current?.next_payment_at,
+          startedAt: remote.createdAt || remote.created_at || current?.started_at,
+          eventAt: new Date(),
+          eventId: `jotbox:reconcile:${remote.subscription_code || userId}:${status}`,
+          source: "reconcile",
+        });
+      }
     }
   }
 
@@ -1621,6 +1903,21 @@ async function applyEvent(event, data, { planCode, config, eventId, eventAt }) {
   }
   if (!status) return { applied: false, reason: "unhandled_event", userId };
 
+  if (isMoneyEvent || status === "active" || status === "attention") {
+    const guard = await livePlanGuard({
+      chargeCode: eventChargeCode,
+      fallbackCode: planCode,
+      checkout,
+      existing,
+      planKey,
+      config,
+    });
+    if (!guard.ok) return { applied: false, reason: guard.reason, userId };
+  }
+
+  const appliedInterval = storedInterval(
+    shaped.plan.interval || data?.interval || checkout?.interval || existing?.interval,
+  );
   const result = await saveSubscription({
     userId,
     status,
@@ -1630,7 +1927,7 @@ async function applyEvent(event, data, { planCode, config, eventId, eventAt }) {
     emailToken: shaped.emailToken,
     amount: data?.amount ?? shaped.plan.amount ?? existing?.amount,
     currency: data?.currency || shaped.plan.currency || existing?.currency,
-    interval: shaped.plan.interval || data?.interval || existing?.interval,
+    interval: appliedInterval,
     customerCode: shaped.customer.customer_code || data?.customer_code || null,
     reference: data?.reference || existing?.reference || null,
     nextPaymentAt: shaped.nextPaymentAt || (status === "active" ? existing?.next_payment_at : null),
@@ -1672,7 +1969,8 @@ async function applyEvent(event, data, { planCode, config, eventId, eventAt }) {
         amount: data.amount,
         currency: data.currency || shaped.plan.currency,
         reference: data.reference,
-        interval: shaped.plan.interval || data.interval || "monthly",
+        interval: appliedInterval,
+        planKey,
       });
     }
   }

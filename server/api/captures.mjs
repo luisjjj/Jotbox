@@ -202,8 +202,10 @@ export async function handleCaptures(req, res) {
       seconds: input.data.seconds ?? 0,
     });
     if (!result.ok) {
-      const exhausted = result.state.usedSeconds + result.state.reservedSeconds >= result.state.limitSeconds;
-      throw new HttpError(402, overLimitMessage(result.plan, result.state.limitSeconds, exhausted, result.state.mode));
+      throw new HttpError(
+        402,
+        overLimitMessage(result.plan, result.state.limitSeconds, result.state.exhausted, result.state.mode),
+      );
     }
     sendJson(res, 200, {
       plan: result.plan,
@@ -303,10 +305,14 @@ export async function handleCaptures(req, res) {
       const scope = await quotaScope(client, user.id);
       await client.query("select pg_advisory_xact_lock(hashtext($1))", [`quota:${scope.scopeId}`]);
       const state = await quotaState(client, user.id, { excludeCaptureId: item.id });
-      if (state.usedSeconds + state.reservedSeconds + item.durationSec > state.limitSeconds + OVERAGE_GRACE_SECONDS) {
+      if (
+        !state.unlimited &&
+        state.capacitySeconds !== null &&
+        state.reservedSeconds + item.durationSec > state.capacitySeconds + OVERAGE_GRACE_SECONDS
+      ) {
         throw new HttpError(
           402,
-          overLimitMessage(state.plan, state.limitSeconds, state.usedSeconds >= state.limitSeconds, state.mode),
+          overLimitMessage(state.plan, state.limitSeconds, state.availableSeconds <= 0, state.mode),
         );
       }
 

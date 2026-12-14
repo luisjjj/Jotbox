@@ -10,9 +10,12 @@ export const APP_CONFIG = {
 
 export const BILLING_CONFIG = {
   starterUsd: 7,
-  starterHours: 10,
+  starterHours: 20,
   powerUsd: 16,
-  powerHours: 25,
+  powerHours: 35,
+  powerMaxUsd: 30,
+  powerMaxHours: 50,
+  yearlyMonths: 10,
   usdToNgn: 1400,
 } as const;
 

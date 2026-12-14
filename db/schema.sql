@@ -790,3 +790,29 @@ create index if not exists integration_messages_user_idx on integration_messages
 insert into schema_migrations (version)
 values ('019_gmail_followups')
 on conflict (version) do nothing;
+
+-- Yearly subscriptions, the Power Max tier and metered custom minute packs.
+-- Paystack plans are keyed by billing cycle as well as tier, so the same tier
+-- can hold a monthly and an annual plan without overwriting one with the
+-- other. Checkouts remember which cycle they bought. Custom packs already fit
+-- in the existing text pack_key columns, so no new ledger table is needed.
+alter table billing_checkouts
+  add column if not exists interval text not null default 'monthly';
+
+do $$
+begin
+  if exists (
+    select 1
+      from pg_constraint
+     where conrelid = 'billing_plans'::regclass
+       and contype = 'p'
+       and array_length(conkey, 1) = 2
+  ) then
+    alter table billing_plans drop constraint if exists billing_plans_pkey;
+    alter table billing_plans add primary key (provider, plan_key, interval);
+  end if;
+end $$;
+
+insert into schema_migrations (version)
+values ('020_yearly_plans_metered')
+on conflict (version) do nothing;

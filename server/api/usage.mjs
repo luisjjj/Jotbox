@@ -1,9 +1,10 @@
 import { query } from "./pg.mjs";
-import { ENTERPRISE_PLAN_KEY, POWER_PLAN_KEY, STARTER_PLAN_KEY } from "./plan-keys.mjs";
+import { ENTERPRISE_PLAN_KEY, POWER_MAX_PLAN_KEY, POWER_PLAN_KEY, STARTER_PLAN_KEY } from "./plan-keys.mjs";
 
 const DEFAULT_FREE_MINUTES = 100;
-const DEFAULT_STARTER_HOURS = 10;
-const DEFAULT_POWER_HOURS = 25;
+const DEFAULT_STARTER_HOURS = 20;
+const DEFAULT_POWER_HOURS = 35;
+const DEFAULT_POWER_MAX_HOURS = 50;
 // The old paid key. Kept at its original 20 hours so anyone already paying
 // keeps what they bought.
 const DEFAULT_LEGACY_PRO_HOURS = 20;
@@ -39,6 +40,10 @@ export function powerMonthlySeconds(env = process.env) {
   return monthHours(env, "JOTBOX_POWER_MONTH_HOURS", DEFAULT_POWER_HOURS);
 }
 
+export function powerMaxMonthlySeconds(env = process.env) {
+  return monthHours(env, "JOTBOX_POWER_MAX_MONTH_HOURS", DEFAULT_POWER_MAX_HOURS);
+}
+
 export function legacyProMonthlySeconds(env = process.env) {
   return monthHours(env, "JOTBOX_PRO_MONTH_HOURS", DEFAULT_LEGACY_PRO_HOURS);
 }
@@ -49,6 +54,7 @@ export function enterpriseMonthlySeconds(env = process.env) {
 
 export function planMonthlySeconds(plan, env = process.env) {
   if (plan === ENTERPRISE_PLAN_KEY) return enterpriseMonthlySeconds(env);
+  if (plan === POWER_MAX_PLAN_KEY) return powerMaxMonthlySeconds(env);
   if (plan === POWER_PLAN_KEY) return powerMonthlySeconds(env);
   if (plan === STARTER_PLAN_KEY) return starterMonthlySeconds(env);
   if (plan === "pro") return legacyProMonthlySeconds(env);

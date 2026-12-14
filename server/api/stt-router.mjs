@@ -21,6 +21,7 @@ export const RECORDING_MODES = new Set(["lecture", "group"]);
 
 export function normalizePlan(plan) {
   if (plan === "enterprise") return "enterprise";
+  if (plan === "power_max") return "power_max";
   if (plan === "pro" || plan === "starter" || plan === "power") return "pro";
   return "free";
 }
@@ -232,77 +233,85 @@ export function routeTranscription({
 }
 
 /**
- * Live captions use the same Scribe reader as the final pass so a free
- * listener hears the accuracy they are deciding to pay for. Scribe bills the
- * same audio again for the live pass. Groq turbo and the worker are fallbacks
- * only, used when Scribe is not configured.
+ * Live captions are split by plan. Power Max and Enterprise use Scribe for the
+ * live preview as well as the final pass, so the highest tiers get the best
+ * live accuracy, including Pidgin and mixed-language rooms. Every other plan
+ * (Free, pay as you go, Starter, Power and legacy Pro) previews live on Groq
+ * turbo at $0.04/hr and keeps Scribe with keyterms and speaker labels for the
+ * final full-recording pass. If the preferred provider is not configured the
+ * other one takes over, then the self-hosted worker, xAI and the demo reader.
  */
-export function routeLiveTranscription({ available = {} } = {}) {
-  if (available.scribe !== false) {
-    return {
-      provider: "elevenlabs",
-      model: "scribe_v3",
-      diarize: false,
-      prompt: "none",
-      keyterms: [],
-      costPerHour: STT_PRICES.scribe,
-      costKey: "scribe",
-      fallback: false,
-      requestedProvider: "elevenlabs",
-    };
-  }
-  if (available.groq !== false) {
-    return {
-      provider: "groq",
-      model: "whisper-large-v3-turbo",
-      diarize: false,
-      prompt: "none",
-      keyterms: [],
-      costPerHour: STT_PRICES["groq-turbo"],
-      costKey: "groq-turbo",
-      fallback: true,
-      requestedProvider: "elevenlabs",
-    };
-  }
-  if (available.worker === true) {
-    return {
-      provider: "worker",
-      model: "self-hosted",
-      diarize: false,
-      prompt: "none",
-      keyterms: [],
-      costPerHour: 0,
-      costKey: "self-hosted",
-      fallback: true,
-      requestedProvider: "elevenlabs",
-    };
-  }
-  if (available.xai === true) {
-    return {
-      provider: "xai",
-      model: "grok-voice-transcribe-2.0",
-      diarize: false,
-      prompt: "none",
-      keyterms: [],
-      costPerHour: 0,
-      costKey: "xai",
-      fallback: true,
-      requestedProvider: "elevenlabs",
-    };
-  }
-  if (available.demo === true) {
-    return {
-      provider: "demo",
-      model: "demo",
-      diarize: false,
-      prompt: "none",
-      keyterms: [],
-      costPerHour: 0,
-      costKey: "demo",
-      fallback: true,
-      requestedProvider: "elevenlabs",
-    };
-  }
+export function routeLiveTranscription({ plan = "free", available = {} } = {}) {
+  const tier = normalizePlan(plan);
+  const allScribe = tier === "power_max" || tier === "enterprise";
+  const hasScribe = available.scribe !== false;
+  const hasGroq = available.groq !== false;
+  const hasWorker = available.worker === true;
+  const hasXai = available.xai === true;
+  const hasDemo = available.demo === true;
+
+  const liveScribe = (fallback, requestedProvider) => ({
+    provider: "elevenlabs",
+    model: "scribe_v3",
+    diarize: false,
+    prompt: "none",
+    keyterms: [],
+    costPerHour: STT_PRICES.scribe,
+    costKey: "scribe",
+    fallback,
+    requestedProvider,
+  });
+  const liveGroq = (fallback, requestedProvider) => ({
+    provider: "groq",
+    model: "whisper-large-v3-turbo",
+    diarize: false,
+    prompt: "none",
+    keyterms: [],
+    costPerHour: STT_PRICES["groq-turbo"],
+    costKey: "groq-turbo",
+    fallback,
+    requestedProvider,
+  });
+  const liveWorker = (requestedProvider) => ({
+    provider: "worker",
+    model: "self-hosted",
+    diarize: false,
+    prompt: "none",
+    keyterms: [],
+    costPerHour: 0,
+    costKey: "self-hosted",
+    fallback: true,
+    requestedProvider,
+  });
+  const liveXai = (requestedProvider) => ({
+    provider: "xai",
+    model: "grok-voice-transcribe-2.0",
+    diarize: false,
+    prompt: "none",
+    keyterms: [],
+    costPerHour: 0,
+    costKey: "xai",
+    fallback: true,
+    requestedProvider,
+  });
+  const liveDemo = (requestedProvider) => ({
+    provider: "demo",
+    model: "demo",
+    diarize: false,
+    prompt: "none",
+    keyterms: [],
+    costPerHour: 0,
+    costKey: "demo",
+    fallback: true,
+    requestedProvider,
+  });
+
+  if (allScribe && hasScribe) return liveScribe(false, "elevenlabs");
+  if (hasGroq) return liveGroq(!allScribe ? false : true, allScribe ? "elevenlabs" : "groq");
+  if (hasScribe) return liveScribe(true, allScribe ? "elevenlabs" : "groq");
+  if (hasWorker) return liveWorker(allScribe ? "elevenlabs" : "groq");
+  if (hasXai) return liveXai(allScribe ? "elevenlabs" : "groq");
+  if (hasDemo) return liveDemo(allScribe ? "elevenlabs" : "groq");
   return {
     provider: "none",
     model: "none",
@@ -312,7 +321,7 @@ export function routeLiveTranscription({ available = {} } = {}) {
     costPerHour: 0,
     costKey: "none",
     fallback: true,
-    requestedProvider: "elevenlabs",
+    requestedProvider: allScribe ? "elevenlabs" : "groq",
   };
 }
 

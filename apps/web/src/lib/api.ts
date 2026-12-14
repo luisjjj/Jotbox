@@ -162,6 +162,12 @@ export interface JiraHandoffResult {
 export interface BillingTierPrice {
   usd: number;
   naira: number;
+  yearly: { usd: number; naira: number };
+}
+
+export interface BillingCustomLadderStep {
+  fromMinutes: number;
+  perMinuteNaira: number;
 }
 
 export interface BillingPack {
@@ -182,7 +188,14 @@ export interface BillingPricing {
   interval: string;
   starter: BillingTierPrice;
   power: BillingTierPrice;
+  power_max: BillingTierPrice;
+  yearlyMonths: number;
   packs: BillingPack[];
+  custom: {
+    minMinutes: number;
+    maxMinutes: number;
+    ladder: BillingCustomLadderStep[];
+  };
 }
 
 export interface BillingSubscription {
@@ -198,8 +211,9 @@ export interface BillingSubscription {
   reconciledAt: number | null;
 }
 
-export type Plan = "free" | "starter" | "power" | "pro" | "enterprise";
-export type PurchasePlan = "starter" | "power";
+export type Plan = "free" | "starter" | "power" | "power_max" | "pro" | "enterprise";
+export type PurchasePlan = "starter" | "power" | "power_max";
+export type BillingInterval = "monthly" | "annually";
 export type BillingMode = "free" | "monthly" | "payg" | "enterprise";
 
 export interface BillingWallet {
@@ -216,6 +230,19 @@ export interface BillingUsage {
   periodEnd: number | null;
 }
 
+export interface BillingQuota {
+  mode: BillingMode;
+  pooled: boolean;
+  orgId: string | null;
+  limitSeconds: number | null;
+  reservedSeconds: number;
+  availableSeconds: number | null;
+  capacitySeconds: number | null;
+  planRemainingSeconds: number;
+  walletSeconds: number;
+  exhausted: boolean;
+}
+
 export interface BillingStatus {
   configured: boolean;
   plan: Plan;
@@ -224,6 +251,7 @@ export interface BillingStatus {
   pricing: BillingPricing;
   wallet: BillingWallet | null;
   usage: BillingUsage;
+  quota?: BillingQuota;
   payment?: string;
   minutes?: number;
 }
@@ -232,6 +260,7 @@ export interface CheckoutSession {
   authorizationUrl: string;
   reference: string;
   planKey: PurchasePlan;
+  interval?: BillingInterval;
   pricing: BillingPricing;
 }
 
@@ -313,7 +342,7 @@ export interface OrgDetail {
 }
 
 export type StudyItemKind = "note" | "quiz" | "cards";
-export type StudyPlan = "free" | "starter" | "power" | "pro" | "enterprise";
+export type StudyPlan = "free" | "starter" | "power" | "power_max" | "pro" | "enterprise";
 
 export interface StudyQuestion {
   question: string;
@@ -1027,23 +1056,25 @@ export const api = {
     request<PartnerDashboard>(`/api/referrals/${encodeURIComponent(token)}`),
   billingStatus: () => request<BillingStatus>("/api/billing"),
   reconcileBilling: () => request<BillingStatus>("/api/billing?action=reconcile"),
-  startCheckout: (tier: PurchasePlan = "starter") =>
+  startCheckout: (tier: PurchasePlan = "starter", interval: BillingInterval = "monthly") =>
     request<CheckoutSession>("/api/billing?action=checkout", {
       method: "POST",
-      headers: { "Idempotency-Key": `checkout:${tier}:${crypto.randomUUID()}` },
-      body: JSON.stringify({ tier }),
+      headers: { "Idempotency-Key": `checkout:${tier}:${interval}:${crypto.randomUUID()}` },
+      body: JSON.stringify({ tier, interval }),
     }),
   verifyCheckout: (reference: string) =>
     request<BillingStatus>("/api/billing?action=verify", {
       method: "POST",
       body: JSON.stringify({ reference }),
     }),
-  startMinutesCheckout: (pack: string) =>
-    request<MinuteCheckoutSession>("/api/billing?action=minutes", {
+  startMinutesCheckout: (pack: string | { minutes: number }) => {
+    const key = typeof pack === "string" ? pack : `custom-${pack.minutes}`;
+    return request<MinuteCheckoutSession>("/api/billing?action=minutes", {
       method: "POST",
-      headers: { "Idempotency-Key": `minutes:${pack}:${crypto.randomUUID()}` },
-      body: JSON.stringify({ pack }),
-    }),
+      headers: { "Idempotency-Key": `minutes:${key}:${crypto.randomUUID()}` },
+      body: JSON.stringify(typeof pack === "string" ? { pack } : { minutes: pack.minutes }),
+    });
+  },
   cancelSubscription: () =>
     request<BillingStatus>("/api/billing?action=cancel", { method: "POST" }),
   integrations: () => request<IntegrationsStatus>("/api/integrations"),

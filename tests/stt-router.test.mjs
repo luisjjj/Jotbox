@@ -13,6 +13,7 @@ test("unknown plans fall back to free and kinds map to a recording mode", () => 
   assert.equal(normalizePlan("pro"), "pro");
   assert.equal(normalizePlan("starter"), "pro");
   assert.equal(normalizePlan("power"), "pro");
+  assert.equal(normalizePlan("power_max"), "power_max");
   assert.equal(normalizePlan("enterprise"), "enterprise");
   assert.equal(normalizePlan("team"), "free");
   assert.equal(normalizePlan(undefined), "free");
@@ -182,32 +183,67 @@ test("nothing configured returns a none route instead of throwing", () => {
   assert.equal(route.fallback, true);
 });
 
-test("live captions use Scribe first and never ask for speakers", () => {
-  const route = routeLiveTranscription();
-  assert.equal(route.provider, "elevenlabs");
-  assert.equal(route.model, "scribe_v3");
-  assert.equal(route.diarize, false);
-  assert.deepEqual(route.keyterms, []);
-  assert.equal(route.costPerHour, STT_PRICES.scribe);
-  assert.equal(route.fallback, false);
+test("live preview uses Groq turbo on paid plans and Scribe on Power Max and Enterprise", () => {
+  for (const plan of [undefined, "free", "pro", "starter", "power"]) {
+    const route = routeLiveTranscription({ plan });
+    assert.equal(route.provider, "groq");
+    assert.equal(route.model, "whisper-large-v3-turbo");
+    assert.equal(route.diarize, false);
+    assert.deepEqual(route.keyterms, []);
+    assert.equal(route.costPerHour, STT_PRICES["groq-turbo"]);
+    assert.equal(route.fallback, false);
+    assert.equal(route.requestedProvider, "groq");
+  }
 
-  const groq = routeLiveTranscription({ available: { scribe: false } });
-  assert.equal(groq.provider, "groq");
-  assert.equal(groq.model, "whisper-large-v3-turbo");
+  for (const plan of ["power_max", "enterprise"]) {
+    const route = routeLiveTranscription({ plan });
+    assert.equal(route.provider, "elevenlabs");
+    assert.equal(route.model, "scribe_v3");
+    assert.equal(route.diarize, false);
+    assert.deepEqual(route.keyterms, []);
+    assert.equal(route.costPerHour, STT_PRICES.scribe);
+    assert.equal(route.fallback, false);
+    assert.equal(route.requestedProvider, "elevenlabs");
+  }
+});
+
+test("live preview falls back across providers by plan", () => {
+  const groq = routeLiveTranscription({ plan: "free", available: { groq: false } });
+  assert.equal(groq.provider, "elevenlabs");
+  assert.equal(groq.model, "scribe_v3");
   assert.equal(groq.fallback, true);
+  assert.equal(groq.requestedProvider, "groq");
 
-  const worker = routeLiveTranscription({ available: { scribe: false, groq: false, worker: true } });
+  const scribeFallback = routeLiveTranscription({ plan: "power_max", available: { scribe: false } });
+  assert.equal(scribeFallback.provider, "groq");
+  assert.equal(scribeFallback.model, "whisper-large-v3-turbo");
+  assert.equal(scribeFallback.fallback, true);
+  assert.equal(scribeFallback.requestedProvider, "elevenlabs");
+
+  const worker = routeLiveTranscription({ plan: "free", available: { groq: false, scribe: false, worker: true } });
   assert.equal(worker.provider, "worker");
+  assert.equal(worker.fallback, true);
 
-  const xai = routeLiveTranscription({ available: { scribe: false, groq: false, xai: true } });
+  const xai = routeLiveTranscription({ plan: "power_max", available: { scribe: false, groq: false, xai: true } });
   assert.equal(xai.provider, "xai");
   assert.equal(xai.fallback, true);
+  assert.equal(xai.requestedProvider, "elevenlabs");
 
-  const demo = routeLiveTranscription({ available: { scribe: false, groq: false, demo: true } });
+  const demo = routeLiveTranscription({ plan: "free", available: { groq: false, scribe: false, demo: true } });
   assert.equal(demo.provider, "demo");
 
-  const none = routeLiveTranscription({ available: { scribe: false, groq: false } });
+  const none = routeLiveTranscription({ plan: "free", available: { groq: false, scribe: false } });
   assert.equal(none.provider, "none");
+});
+
+test("the final pass stays on Scribe for every paid plan including Power Max", () => {
+  for (const plan of ["free", "starter", "power", "power_max", "pro", "enterprise"]) {
+    const route = routeTranscription({ plan, kind: "meeting", glossary: ["Chinedu"] });
+    assert.equal(route.provider, "elevenlabs");
+    assert.equal(route.model, "scribe_v3");
+    assert.equal(route.diarize, true);
+    assert.deepEqual(route.keyterms, ["Chinedu"]);
+  }
 });
 
 test("cost estimates follow the public hourly prices", () => {

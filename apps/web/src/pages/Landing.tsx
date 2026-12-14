@@ -48,6 +48,8 @@ const LIVE_LINES = [
 
 const STARTER_NAIRA = BILLING_CONFIG.starterUsd * BILLING_CONFIG.usdToNgn;
 const POWER_NAIRA = BILLING_CONFIG.powerUsd * BILLING_CONFIG.usdToNgn;
+const POWER_MAX_NAIRA = BILLING_CONFIG.powerMaxUsd * BILLING_CONFIG.usdToNgn;
+const YEARLY_MONTHS = BILLING_CONFIG.yearlyMonths;
 const WINDOWS_DOWNLOAD = "/api/download/windows";
 const naira = new Intl.NumberFormat("en-NG", {
   style: "currency",
@@ -121,7 +123,7 @@ const FREE_FEATURES = [
 ];
 
 const STARTER_FEATURES = [
-  "10 hours of listening a month",
+  "20 hours of listening a month",
   "Branded PDF export for every session",
   "Five share links, up to 30 days each",
   "AI follow-up drafts in English or Pidgin",
@@ -131,9 +133,17 @@ const STARTER_FEATURES = [
 
 const POWER_FEATURES = [
   "Everything in Starter Pro",
-  "25 hours of listening a month",
+  "35 hours of listening a month",
   "Room for long lectures and all-day workshops",
   "Built for people who record every day",
+];
+
+const POWER_MAX_FEATURES = [
+  "Everything in Power User",
+  "50 hours of listening a month",
+  "Live words on Scribe v3, highest accuracy",
+  "All-Scribe live and final transcription",
+  "Best for Pidgin and mixed-language meetings",
 ];
 
 const TEAM_FEATURES = [
@@ -266,14 +276,22 @@ export default function Landing() {
   const signedIn = Boolean(user);
   const [menuOpen, setMenuOpen] = useState(false);
   const [payMode, setPayMode] = useState<"monthly" | "payg">("monthly");
+  const [cycle, setCycle] = useState<"monthly" | "annually">("monthly");
+  const yearly = cycle === "annually";
 
   const appHref = signedIn ? "/app" : "/auth?next=%2Fapp";
   const startHref = signedIn ? "/listen" : "/auth?next=%2Flisten";
   const exampleHref = signedIn ? "/app?demo=1" : "/auth?next=%2Fapp%3Fdemo%3D1";
   const memoryHref = signedIn ? "/memory" : "/auth?next=%2Fmemory";
   const accountHref = signedIn ? "/account" : "/auth?next=%2Faccount";
-  const starterHref = signedIn ? "/account?plan=starter" : "/auth?next=%2Faccount%3Fplan%3Dstarter";
-  const powerHref = signedIn ? "/account?plan=power" : "/auth?next=%2Faccount%3Fplan%3Dpower";
+  const planHref = (tier: string) => {
+    const target = `/account?plan=${tier}${yearly ? "&interval=annually" : ""}`;
+    return signedIn ? target : `/auth?next=${encodeURIComponent(target)}`;
+  };
+  const starterHref = planHref("starter");
+  const powerHref = planHref("power");
+  const powerMaxHref = planHref("power_max");
+  const paygHref = signedIn ? "/account?plan=payg" : "/auth?next=%2Faccount%3Fplan%3Dpayg";
   const packHref = (key: string) => {
     const target = `/account?plan=payg&pack=${key}`;
     return signedIn ? target : `/auth?next=${encodeURIComponent(target)}`;
@@ -802,7 +820,7 @@ export default function Landing() {
                       }`}
                       onClick={() => setPayMode(option)}
                     >
-                      {option === "monthly" ? "Monthly" : "Pay as you go"}
+                      {option === "monthly" ? "Plans" : "Pay as you go"}
                     </button>
                   );
                 })}
@@ -811,7 +829,34 @@ export default function Landing() {
           </Reveal>
 
           {payMode === "monthly" ? (
-          <div className="mx-auto mt-9 grid max-w-[1240px] gap-4 sm:grid-cols-2 lg:grid-cols-4 lg:items-stretch">
+          <>
+          <Reveal delay={100}>
+            <div className="mt-5 flex justify-center">
+              <div
+                className="inline-flex w-full max-w-[420px] rounded-xl border border-line bg-raised p-1 shadow-sm sm:w-auto"
+                role="group"
+                aria-label="Billing cycle"
+              >
+                {(["monthly", "annually"] as const).map((option) => {
+                  const active = cycle === option;
+                  return (
+                    <button
+                      key={option}
+                      type="button"
+                      aria-pressed={active}
+                      className={`flex-1 rounded-lg px-4 py-2 text-[13px] transition-colors sm:flex-none ${
+                        active ? "bg-accent font-semibold text-accent-ink" : "font-medium text-muted hover:text-ink"
+                      }`}
+                      onClick={() => setCycle(option)}
+                    >
+                      {option === "monthly" ? "Monthly" : "Yearly · save 2 months"}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </Reveal>
+          <div className="mx-auto mt-7 grid max-w-[1320px] gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 xl:items-stretch">
             <Reveal delay={40} className="h-full">
               <div className="card plan-card flex h-full flex-col p-6 sm:p-7">
                 <p className="text-[15px] font-semibold text-ink">Free</p>
@@ -835,7 +880,7 @@ export default function Landing() {
               </div>
             </Reveal>
 
-            <Reveal delay={120} className="h-full">
+            <Reveal delay={100} className="h-full">
               <div className="plan-popular h-full">
                 <div className="card plan-card relative flex h-full flex-col border-accent p-6 sm:p-7">
                   <span className="absolute right-5 top-5 rounded-full bg-accent-soft px-2.5 py-1 text-[11.5px] font-semibold uppercase tracking-[0.1em] text-accent">
@@ -844,12 +889,13 @@ export default function Landing() {
                   <p className="text-[15px] font-semibold text-ink">Starter Pro</p>
                   <div className="mt-3 flex items-baseline gap-1.5">
                     <span className="text-[46px] font-semibold leading-none tracking-[-0.05em] text-ink">
-                      ${BILLING_CONFIG.starterUsd}
+                      ${yearly ? BILLING_CONFIG.starterUsd * YEARLY_MONTHS : BILLING_CONFIG.starterUsd}
                     </span>
-                    <span className="text-[14px] text-muted">/ month</span>
+                    <span className="text-[14px] text-muted">{yearly ? "/ year" : "/ month"}</span>
                   </div>
                   <p className="mt-2 text-[12.5px] font-medium text-accent">
-                    {naira.format(STARTER_NAIRA)} in Naira at checkout
+                    {naira.format(yearly ? STARTER_NAIRA * YEARLY_MONTHS : STARTER_NAIRA)}{" "}
+                    {yearly ? "a year in Naira at checkout" : "in Naira at checkout"}
                   </p>
                   <p className="mt-2 text-[14px] leading-5 text-muted">For one person who listens for a living.</p>
                   <ul className="mt-5 flex-1 space-y-2.5">
@@ -863,7 +909,9 @@ export default function Landing() {
                   <Link to={starterHref} className="btn btn-primary mt-6 w-full">
                     {signedIn ? "Manage your plan" : "Get Starter Pro"}
                   </Link>
-                  <p className="mt-2.5 text-center text-[12px] text-faint">Billed monthly. Cancel anytime.</p>
+                  <p className="mt-2.5 text-center text-[12px] text-faint">
+                    {yearly ? "Billed yearly. Listening resets monthly." : "Billed monthly. Cancel anytime."}
+                  </p>
                 </div>
               </div>
             </Reveal>
@@ -878,12 +926,13 @@ export default function Landing() {
                 </div>
                 <div className="mt-3 flex items-baseline gap-1.5">
                   <span className="text-[42px] font-semibold leading-none tracking-[-0.05em] text-ink">
-                    ${BILLING_CONFIG.powerUsd}
+                    ${yearly ? BILLING_CONFIG.powerUsd * YEARLY_MONTHS : BILLING_CONFIG.powerUsd}
                   </span>
-                  <span className="text-[14px] text-muted">/ month</span>
+                  <span className="text-[14px] text-muted">{yearly ? "/ year" : "/ month"}</span>
                 </div>
                 <p className="mt-2 text-[12.5px] font-medium text-muted">
-                  {naira.format(POWER_NAIRA)} in Naira at checkout
+                  {naira.format(yearly ? POWER_NAIRA * YEARLY_MONTHS : POWER_NAIRA)}{" "}
+                  {yearly ? "a year in Naira at checkout" : "in Naira at checkout"}
                 </p>
                 <p className="mt-2 text-[14px] leading-5 text-muted">For talk-heavy weeks and back-to-back rooms.</p>
                 <ul className="mt-5 flex-1 space-y-2.5">
@@ -897,11 +946,51 @@ export default function Landing() {
                 <Link to={powerHref} className="btn btn-line mt-6 w-full">
                   {signedIn ? "Manage your plan" : "Get Power"}
                 </Link>
-                <p className="mt-2.5 text-center text-[12px] text-faint">Billed monthly. Cancel anytime.</p>
+                <p className="mt-2.5 text-center text-[12px] text-faint">
+                  {yearly ? "Billed yearly. Listening resets monthly." : "Billed monthly. Cancel anytime."}
+                </p>
               </div>
             </Reveal>
 
-            <Reveal delay={240} className="h-full">
+            <Reveal delay={200} className="h-full">
+              <div className="card plan-card flex h-full flex-col p-6 sm:p-7">
+                <div className="flex items-center gap-2">
+                  <p className="text-[15px] font-semibold text-ink">Power Max</p>
+                  <span className="chip !min-h-0 !px-2 !py-0.5 !text-[11px]">
+                    All Scribe
+                  </span>
+                </div>
+                <div className="mt-3 flex items-baseline gap-1.5">
+                  <span className="text-[42px] font-semibold leading-none tracking-[-0.05em] text-ink">
+                    ${yearly ? BILLING_CONFIG.powerMaxUsd * YEARLY_MONTHS : BILLING_CONFIG.powerMaxUsd}
+                  </span>
+                  <span className="text-[14px] text-muted">{yearly ? "/ year" : "/ month"}</span>
+                </div>
+                <p className="mt-2 text-[12.5px] font-medium text-accent">
+                  {naira.format(yearly ? POWER_MAX_NAIRA * YEARLY_MONTHS : POWER_MAX_NAIRA)}{" "}
+                  {yearly ? "a year in Naira at checkout" : "in Naira at checkout"}
+                </p>
+                <p className="mt-2 text-[14px] leading-5 text-muted">
+                  For Pidgin, mixed-language rooms, and the heaviest weeks.
+                </p>
+                <ul className="mt-5 flex-1 space-y-2.5">
+                  {POWER_MAX_FEATURES.map((feature) => (
+                    <li key={feature} className="flex items-start gap-2 text-[14px] leading-5 text-soft">
+                      <Check className="mt-0.5 h-3.5 w-3.5 flex-none text-accent" strokeWidth={2.4} />
+                      {feature}
+                    </li>
+                  ))}
+                </ul>
+                <Link to={powerMaxHref} className="btn btn-line mt-6 w-full">
+                  {signedIn ? "Manage your plan" : "Get Power Max"}
+                </Link>
+                <p className="mt-2.5 text-center text-[12px] text-faint">
+                  {yearly ? "Billed yearly. Listening resets monthly." : "Billed monthly. Cancel anytime."}
+                </p>
+              </div>
+            </Reveal>
+
+            <Reveal delay={260} className="h-full">
               <div className="card plan-card flex h-full flex-col p-6 sm:p-7">
                 <div className="flex items-center gap-2">
                   <p className="text-[15px] font-semibold text-ink">Enterprise</p>
@@ -934,6 +1023,7 @@ export default function Landing() {
               </div>
             </Reveal>
           </div>
+          </>
           ) : (
             <>
               <div className="mx-auto mt-9 grid max-w-[1240px] gap-4 sm:grid-cols-2 lg:grid-cols-4 lg:items-stretch">
@@ -980,11 +1070,32 @@ export default function Landing() {
                 ))}
               </div>
 
+              <Reveal delay={200}>
+                <div className="mx-auto mt-5 max-w-[1040px] rounded-2xl border border-line bg-raised p-5 sm:p-6">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="min-w-0">
+                      <p className="text-[15px] font-semibold text-ink">Choose your own minutes</p>
+                      <p className="mt-1 text-[13.5px] leading-5 text-soft">
+                        Pick any amount from 30 to 6,000 minutes. 25 Naira a minute up to 249 minutes, 22 Naira from
+                        250, 20 Naira from 600, and 18 Naira from 1,500.
+                      </p>
+                      <p className="mt-1 text-[12.5px] leading-5 text-faint">
+                        Already on a monthly or yearly plan? Buy minutes on top. Your plan time is used first, then
+                        your wallet covers any extra minutes.
+                      </p>
+                    </div>
+                    <Link to={paygHref} className="btn btn-line btn-sm flex-none">
+                      Build your pack
+                    </Link>
+                  </div>
+                </div>
+              </Reveal>
+
               <Reveal delay={220}>
                 <div className="mx-auto mt-5 max-w-[760px] text-center">
                   <p className="text-[12.5px] leading-5 text-faint">
                     Pay as you go covers listening. Branded PDF, AI follow-up drafts, calendar, Jira, and organisation
-                    Ask stay on monthly plans.
+                    Ask stay on monthly or yearly plans.
                   </p>
                   <p className="mt-1.5 text-[12.5px] leading-5 text-faint">
                     Prices in Naira at checkout. Every new account also gets 100 free minutes to start.
@@ -997,8 +1108,8 @@ export default function Landing() {
           {payMode === "monthly" && (
             <Reveal delay={120}>
               <p className="mt-5 text-center text-[12.5px] leading-5 text-faint">
-                Prices shown in US dollars. Starter Pro and Power User are charged in Naira at checkout. Teams can pay
-                yearly and save two months.
+                Prices shown in US dollars. Starter Pro, Power User, and Power Max are charged in Naira at checkout.
+                Yearly billing is 10 months for 12 and saves two months. Listening resets monthly on every paid plan.
               </p>
             </Reveal>
           )}

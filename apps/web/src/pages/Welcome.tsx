@@ -67,21 +67,36 @@ const TIERS: { key: PurchasePlan; name: string; hours: string; points: string[] 
   {
     key: "starter",
     name: "Starter Pro",
-    hours: "10 hours a month",
+    hours: "20 hours a month",
     points: ["Speaker names on every capture", "Names and room words boosted", "Study sets and downloads"],
   },
   {
     key: "power",
     name: "Power User",
-    hours: "25 hours a month",
+    hours: "35 hours a month",
     points: ["Everything in Starter", "Room for long lectures and all-day meetings", "Best value per hour"],
+  },
+  {
+    key: "power_max",
+    name: "Power Max",
+    hours: "50 hours a month",
+    points: [
+      "Everything in Power User",
+      "Live words on Scribe v3, highest accuracy",
+      "Best for Pidgin and mixed-language meetings",
+    ],
   },
 ];
 
 function planIntentFrom(next: string): PurchasePlan | null {
   const query = next.includes("?") ? next.slice(next.indexOf("?") + 1) : "";
   const intent = new URLSearchParams(query).get("plan");
-  return intent === "starter" || intent === "power" ? intent : null;
+  return intent === "starter" || intent === "power" || intent === "power_max" ? intent : null;
+}
+
+function intervalFrom(next: string): "monthly" | "annually" {
+  const query = next.includes("?") ? next.slice(next.indexOf("?") + 1) : "";
+  return new URLSearchParams(query).get("interval") === "annually" ? "annually" : "monthly";
 }
 
 function packIntentFrom(next: string): string | null {
@@ -149,6 +164,7 @@ export default function Welcome() {
   const [params] = useSearchParams();
   const next = safeNext(params.get("next"), ["/welcome"]);
   const intent = planIntentFrom(next);
+  const wantedInterval = intervalFrom(next);
   const packIntent = packIntentFrom(next);
 
   const plan = useUsage((state) => state.plan);
@@ -253,9 +269,11 @@ export default function Welcome() {
     setStep((current) => Math.max(0, current - 1));
   };
 
-  const starterPrice = pricing?.starter ?? { usd: 7, naira: 9800 };
-  const powerPrice = pricing?.power ?? { usd: 16, naira: 22400 };
-  const priceFor = (tier: PurchasePlan) => (tier === "starter" ? starterPrice : powerPrice);
+  const starterPrice = pricing?.starter ?? { usd: 7, naira: 9800, yearly: { usd: 70, naira: 98000 } };
+  const powerPrice = pricing?.power ?? { usd: 16, naira: 22400, yearly: { usd: 160, naira: 224000 } };
+  const powerMaxPrice = pricing?.power_max ?? { usd: 30, naira: 42000, yearly: { usd: 300, naira: 420000 } };
+  const priceFor = (tier: PurchasePlan) =>
+    tier === "starter" ? starterPrice : tier === "power" ? powerPrice : powerMaxPrice;
 
   const languageLabel = LANGUAGE_OPTIONS.find((option) => option.value === language)?.label ?? "English";
   const roleLabel = role ? ROLE_META[role].label : "Not chosen";
@@ -644,12 +662,15 @@ export default function Welcome() {
                       <div className="flex items-center gap-2">
                         <Check className="h-4 w-4 text-accent" />
                         <p className="text-[14.5px] font-semibold text-ink">
-                          {intent === "starter" ? "Starter Pro" : "Power User"} is ready for you
+                          {planName(intent)} is ready for you
                         </p>
                       </div>
                       <p className="mt-1.5 text-[13px] leading-5 text-muted">
-                        {intent === "starter" ? "10 hours" : "25 hours"} a month, {naira(priceFor(intent).naira)} or $
-                        {priceFor(intent).usd}. Finish the payment and onboarding ends without another prompt.
+                        {TIERS.find((tier) => tier.key === intent)?.hours ?? ""},{" "}
+                        {wantedInterval === "annually"
+                          ? `${naira(priceFor(intent).yearly.naira)} or $${priceFor(intent).yearly.usd} a year`
+                          : `${naira(priceFor(intent).naira)} or $${priceFor(intent).usd} a month`}
+                        . Finish the payment and onboarding ends without another prompt.
                       </p>
                     </div>
                   ) : packIntent !== null ? (
@@ -669,18 +690,23 @@ export default function Welcome() {
                     </div>
                   ) : (
                     <>
-                      <div className="grid gap-3 sm:grid-cols-2">
+                      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                       {TIERS.map((tier) => {
                         const price = priceFor(tier.key);
+                        const shown = wantedInterval === "annually" ? price.yearly : price;
                         return (
                           <button
                             key={tier.key}
                             type="button"
                             disabled={saving || plansBlocked}
-                            onClick={() => void finish(`/account?plan=${tier.key}`)}
+                            onClick={() =>
+                              void finish(
+                                `/account?plan=${tier.key}${wantedInterval === "annually" ? "&interval=annually" : ""}`,
+                              )
+                            }
                             className={clsx(
                               "rounded-2xl border p-4 text-left transition-colors",
-                              tier.key === "power"
+                              tier.key === "power_max"
                                 ? "border-accent bg-accent-soft hover:border-accent"
                                 : "border-line bg-raised hover:border-line-strong",
                               (saving || plansBlocked) && "opacity-60",
@@ -688,15 +714,21 @@ export default function Welcome() {
                           >
                             <div className="flex items-center justify-between gap-2">
                               <p className="text-[14.5px] font-semibold text-ink">{tier.name}</p>
-                              {tier.key === "power" && (
+                              {tier.key === "power_max" ? (
                                 <span className="rounded-full bg-accent px-2 py-0.5 text-[10.5px] font-semibold uppercase tracking-[0.06em] text-accent-ink">
+                                  All Scribe
+                                </span>
+                              ) : tier.key === "power" ? (
+                                <span className="rounded-full border border-line px-2 py-0.5 text-[10.5px] font-semibold uppercase tracking-[0.06em] text-muted">
                                   Best per hour
                                 </span>
-                              )}
+                              ) : null}
                             </div>
                             <p className="mt-1 text-[20px] font-semibold tracking-[-0.02em] text-ink">
-                              {region === "international" ? `$${price.usd}` : naira(price.naira)}
-                              <span className="ml-1 text-[12.5px] font-medium text-muted">a month</span>
+                              {region === "international" ? `$${shown.usd}` : naira(shown.naira)}
+                              <span className="ml-1 text-[12.5px] font-medium text-muted">
+                                a {wantedInterval === "annually" ? "year" : "month"}
+                              </span>
                             </p>
                             <p className="text-[12px] text-faint">{tier.hours}</p>
                             <ul className="mt-3 space-y-1.5">
@@ -807,7 +839,9 @@ export default function Welcome() {
                       type="button"
                       className="btn btn-primary"
                       disabled={saving}
-                      onClick={() => void finish(`/account?plan=${intent}`)}
+                      onClick={() =>
+                        void finish(`/account?plan=${intent}${wantedInterval === "annually" ? "&interval=annually" : ""}`)
+                      }
                     >
                       {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowRight className="h-4 w-4" />}
                       Continue to payment
