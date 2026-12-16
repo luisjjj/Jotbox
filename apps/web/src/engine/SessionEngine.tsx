@@ -12,7 +12,7 @@ import { useNavigate } from "react-router-dom";
 import { toast } from "react-hot-toast";
 import { ApiError, api } from "@/lib/api";
 import { saveAudio } from "@/lib/audioStore";
-import { conditionStream, shapeRoomAudio } from "@/lib/audioConditioning";
+import { conditionStream, shapeRoomAudio, shouldConditionMic } from "@/lib/audioConditioning";
 import { buildNotes, studioAvailable } from "@/lib/buildNotes";
 import { clearCaptureNotice, showCaptureNotice } from "@/lib/captureNotice";
 import { desktopBridge } from "@/lib/desktop";
@@ -70,6 +70,7 @@ interface StartOptions {
   source: Exclude<CaptureSource, "upload">;
   title?: string;
   participants?: Participant[];
+  listenOnly?: boolean;
 }
 
 interface EngineValue {
@@ -77,6 +78,7 @@ interface EngineValue {
   sessionId: string | null;
   kind: SessionKind;
   source: CaptureSource | null;
+  listenOnly: boolean;
   title: string;
   scratch: string;
   lines: TranscriptLine[];
@@ -228,6 +230,7 @@ export function EngineProvider({ children }: { children: ReactNode }) {
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [kind, setKindState] = useState<SessionKind>(lastKind);
   const [source, setSource] = useState<CaptureSource | null>(null);
+  const [listenOnly, setListenOnly] = useState(false);
   const [title, setTitleState] = useState("");
   const [scratch, setScratchState] = useState("");
   const [lines, setLines] = useState<TranscriptLine[]>([]);
@@ -243,6 +246,7 @@ export function EngineProvider({ children }: { children: ReactNode }) {
   const statusRef = useRef<EngineStatus>("idle");
   const startingRef = useRef(false);
   const idRef = useRef<string | null>(null);
+  const listenOnlyRef = useRef(false);
   const kindRef = useRef(kind);
   const titleRef = useRef("");
   const titleTouched = useRef(false);
@@ -367,117 +371,53 @@ export function EngineProvider({ children }: { children: ReactNode }) {
     setInterim("");
     setElapsed(0);
     setSource(null);
+    listenOnlyRef.current = false;
+    setListenOnly(false);
     setCaptions(true);
     setStatusBoth("idle");
   };
 
-  const openStream = async (nextSource: Exclude<CaptureSource, "upload">) => {
-    let audioContext: AudioContext | null = null;
-    try {
-      audioContext = new AudioContext();
-      const analyser = audioContext.createAnalyser();
-      analyser.fftSize = 256;
-      analyserRef.current = analyser;
-      void audioContext.resume().catch(() => undefined);
-    } catch {
-      audioContext = null;
-      analyserRef.current = null;
-    }
-
-    const analyser = analyserRef.current;
-    const closeContext = () => {
-      analyserRef.current = null;
-      void audioContext?.close().catch(() => undefined);
-    };
-
+  const openStream = async (nextSource: Exclude<CaptureSource, "upload">, onlyTabAudio = false) => {
     const pickup = getPickupMode();
 
-    if (nextSource === "mic") {
-      const mic = await navigator.mediaDevices.getUserMedia({ audio: pickupConstraints(pickup) });
-      let recorded = mic;
-      if (audioContext) {
-        const running =
-          audioContext.state === "running" ||
-          (await Promise.race<boolean>([
-            audioContext
-              .resume()
-              .then(() => audioContext.state === "running")
-              .catch(() => false),
-            new Promise<boolean>((resolve) => {
-              window.setTimeout(() => resolve(audioContext.state === "running"), 600);
-            }),
-          ]));
-        if (running) {
-          try {
-            recorded = conditionStream(mic, audioContext, pickup);
-          } catch {
-            recorded = mic;
-          }
-        }
+    const openMic = async () => {
+      try {
+        return await navigator.mediaDevices.getUserMedia({ audio: pickupConstraints(pickup) });
+      } catch (error) {
+        const name = error instanceof DOMException ? error.name : "";
+        if (name === "NotAllowedError" || name === "NotFoundError") throw error;
+        return navigator.mediaDevices.getUserMedia({ audio: true });
       }
-      if (audioContext && analyser) {
-        try {
-          audioContext.createMediaStreamSource(recorded).connect(analyser);
-        } catch {
-          /* metering only; the raw microphone still records */
-        }
-      }
-      stopStreamRef.current = () => {
-        mic.getTracks().forEach((track) => track.stop());
-        closeContext();
-      };
-      return recorded;
-    }
-
-    const display = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
-    const tabAudio = display.getAudioTracks();
-    if (!tabAudio.length) {
-      display.getTracks().forEach((track) => track.stop());
-      closeContext();
-      throw new Error("no-tab-audio");
-    }
-    const tabStream = new MediaStream(tabAudio);
-
-    let mic: MediaStream | null = null;
-    try {
-      mic = await navigator.mediaDevices.getUserMedia({ audio: pickupConstraints(pickup) });
-    } catch {
-      mic = null;
-    }
-
-    display.getVideoTracks()[0]?.addEventListener("ended", () => {
-      if (statusRef.current === "recording" || statusRef.current === "paused") void stopRef.current();
-    });
-
-    const cleanup = () => {
-      display.getTracks().forEach((track) => track.stop());
-      mic?.getTracks().forEach((track) => track.stop());
-      closeContext();
     };
 
-    const mix = (() => {
-      if (!audioContext || !analyser) return null;
+    // Built after the streams open, so a Bluetooth headset switching into its
+    // call profile cannot leave the graph on a dead sample rate.
+    const createAudio = async (sampleRate?: number) => {
+      let context: AudioContext | null = null;
       try {
-        const destination = audioContext.createMediaStreamDestination();
-        const bus = audioContext.createGain();
-        audioContext.createMediaStreamSource(tabStream).connect(bus);
-        if (mic) {
-          const micGain = audioContext.createGain();
-          micGain.gain.value = pickup === "far" ? 1.35 : 1;
-          audioContext.createMediaStreamSource(mic).connect(micGain);
-          micGain.connect(bus);
-        }
-        const output = shapeRoomAudio(bus, audioContext, pickup);
-        output.connect(destination);
-        output.connect(analyser);
-        return destination.stream;
+        context =
+          sampleRate && sampleRate >= 8000 && sampleRate <= 96000
+            ? new AudioContext({ sampleRate })
+            : new AudioContext();
       } catch {
-        return null;
+        try {
+          context = new AudioContext();
+        } catch {
+          context = null;
+        }
       }
-    })();
-
-    if (mix && audioContext) {
-      const context = audioContext;
+      if (!context) {
+        analyserRef.current = null;
+        return { context: null, analyser: null as AnalyserNode | null, running: false };
+      }
+      let analyser: AnalyserNode | null = null;
+      try {
+        analyser = context.createAnalyser();
+        analyser.fftSize = 256;
+      } catch {
+        analyser = null;
+      }
+      analyserRef.current = analyser;
       const running =
         context.state === "running" ||
         (await Promise.race<boolean>([
@@ -489,14 +429,100 @@ export function EngineProvider({ children }: { children: ReactNode }) {
             window.setTimeout(() => resolve(context.state === "running"), 600);
           }),
         ]));
-      if (running) {
-        stopStreamRef.current = cleanup;
-        return mix;
+      return { context, analyser, running };
+    };
+
+    const closeContext = (context: AudioContext | null) => {
+      analyserRef.current = null;
+      void context?.close().catch(() => undefined);
+    };
+
+    if (nextSource === "mic") {
+      const mic = await openMic();
+      const trackRate = Number(mic.getAudioTracks()[0]?.getSettings?.().sampleRate) || undefined;
+      const { context, analyser, running } = await createAudio(trackRate);
+      let recorded = mic;
+      if (context && running) {
+        try {
+          if (shouldConditionMic(trackRate)) {
+            recorded = conditionStream(mic, context, pickup);
+          }
+          if (analyser) context.createMediaStreamSource(recorded).connect(analyser);
+        } catch {
+          recorded = mic;
+        }
       }
+      stopStreamRef.current = () => {
+        mic.getTracks().forEach((track) => track.stop());
+        closeContext(context);
+      };
+      return recorded;
+    }
+
+    const display = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+    const tabAudio = display.getAudioTracks();
+    if (!tabAudio.length) {
+      display.getTracks().forEach((track) => track.stop());
+      throw new Error("no-tab-audio");
+    }
+    const tabStream = new MediaStream(tabAudio);
+
+    let mic: MediaStream | null = null;
+    if (!onlyTabAudio) {
+      try {
+        mic = await openMic();
+      } catch {
+        mic = null;
+      }
+    }
+
+    display.getVideoTracks()[0]?.addEventListener("ended", () => {
+      if (statusRef.current === "recording" || statusRef.current === "paused") void stopRef.current();
+    });
+
+    const { context, analyser, running } = await createAudio();
+
+    const cleanup = () => {
+      display.getTracks().forEach((track) => track.stop());
+      mic?.getTracks().forEach((track) => track.stop());
+      closeContext(context);
+    };
+
+    let mixed: MediaStream | null = null;
+    if (context && analyser && running) {
+      try {
+        const destination = context.createMediaStreamDestination();
+        const bus = context.createGain();
+        context.createMediaStreamSource(tabStream).connect(bus);
+        if (mic) {
+          const micGain = context.createGain();
+          micGain.gain.value = pickup === "far" ? 1.35 : 1;
+          context.createMediaStreamSource(mic).connect(micGain);
+          micGain.connect(bus);
+        }
+        const output = shapeRoomAudio(bus, context, pickup);
+        output.connect(destination);
+        output.connect(analyser);
+        mixed = destination.stream;
+      } catch {
+        mixed = null;
+      }
+    }
+
+    if (mixed) {
+      stopStreamRef.current = cleanup;
+      return mixed;
     }
 
     // The audio mixer did not start: record the shared tab directly rather than
     // handing back a silent mixed stream. Metering can still use the analyser.
+    if (context && analyser) {
+      try {
+        context.createMediaStreamSource(tabStream).connect(analyser);
+      } catch {
+        /* metering only */
+      }
+    }
     stopStreamRef.current = cleanup;
     return tabStream;
   };
@@ -812,7 +838,7 @@ export function EngineProvider({ children }: { children: ReactNode }) {
       stopSpeech(previewRef);
       setCaptions(false);
     });
-    if (!desktop) armWebSpeech({ commit: false });
+    if (!desktop && !listenOnlyRef.current) armWebSpeech({ commit: false });
   };
 
   const finishRecorder = () => {
@@ -998,8 +1024,11 @@ export function EngineProvider({ children }: { children: ReactNode }) {
           }
         }
       }
+      const onlyTab = Boolean(options.listenOnly && options.source === "tab");
       try {
-        const stream = await openStream(options.source);
+        listenOnlyRef.current = onlyTab;
+        setListenOnly(onlyTab);
+        const stream = await openStream(options.source, onlyTab);
         streamRef.current = stream;
         const mime = pickMime();
         const recorder = new MediaRecorder(stream, {
@@ -1062,6 +1091,8 @@ export function EngineProvider({ children }: { children: ReactNode }) {
       } catch (caught) {
         stopStreamRef.current();
         stopStreamRef.current = () => {};
+        listenOnlyRef.current = false;
+        setListenOnly(false);
         void api.releaseQuota(id).catch(() => undefined);
         setAllowanceBoth(null);
         startingRef.current = false;
@@ -1537,6 +1568,7 @@ export function EngineProvider({ children }: { children: ReactNode }) {
       error,
       captions,
       pip,
+      listenOnly,
       getLevel: () => levelRef.current,
       start,
       pause,
@@ -1566,6 +1598,7 @@ export function EngineProvider({ children }: { children: ReactNode }) {
       error,
       captions,
       pip,
+      listenOnly,
       start,
       pause,
       resume,

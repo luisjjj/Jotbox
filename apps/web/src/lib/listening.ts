@@ -8,6 +8,7 @@ export type SessionLanguage = "en" | "pcm" | "yo" | "ha" | "ig";
 const FOCUS_KEY = "jotbox-focus-mode";
 const PICKUP_KEY = "jotbox-pickup-mode";
 const LANGUAGE_KEY = "jotbox-session-language";
+const LISTEN_ONLY_KEY = "jotbox-listen-only-mode";
 
 export const FOCUS_OPTIONS: { value: FocusMode; label: string; hint: string }[] = [
   {
@@ -95,17 +96,27 @@ export function getSessionLanguage(): SessionLanguage {
     : "en";
 }
 
+export function getListenOnlyMode(): boolean {
+  if (typeof localStorage === "undefined") return false;
+  return localStorage.getItem(LISTEN_ONLY_KEY) === "1";
+}
+
+export function setListenOnlyMode(value: boolean) {
+  localStorage.setItem(LISTEN_ONLY_KEY, value ? "1" : "0");
+}
+
 export function setSessionLanguage(language: SessionLanguage) {
   localStorage.setItem(LANGUAGE_KEY, language);
 }
 
+// Leave sampleRate unset so Bluetooth headsets can open at their own call
+// rate (16 or 24 kHz) instead of being forced toward 48 kHz.
 export function pickupConstraints(mode: PickupMode = getPickupMode()): MediaTrackConstraints {
   return {
     echoCancellation: true,
     noiseSuppression: mode !== "far",
     autoGainControl: true,
     channelCount: 1,
-    sampleRate: 48000,
   };
 }
 

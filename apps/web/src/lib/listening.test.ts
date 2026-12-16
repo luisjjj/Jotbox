@@ -4,6 +4,7 @@ import {
   focusContext,
   focusTerms,
   getFocusMode,
+  getListenOnlyMode,
   getPickupMode,
   guestParticipants,
   isNoiseLine,
@@ -11,6 +12,7 @@ import {
   knownNames,
   pickupConstraints,
   setFocusMode,
+  setListenOnlyMode,
   setPickupMode,
 } from "./listening";
 import type { Participant, TranscriptLine } from "./types";
@@ -69,6 +71,26 @@ describe("listening profile", () => {
     expect(far.noiseSuppression).toBe(false);
     expect(far.echoCancellation).toBe(true);
     expect(far.autoGainControl).toBe(true);
+  });
+
+  it("leaves the sample rate to the device so Bluetooth headsets can open", () => {
+    expect(pickupConstraints("balanced").sampleRate).toBeUndefined();
+    expect(pickupConstraints("far").sampleRate).toBeUndefined();
+  });
+
+  it("defaults listen only to off and remembers the choice", () => {
+    expect(getListenOnlyMode()).toBe(false);
+
+    const store = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (name: string) => store.get(name) ?? null,
+      setItem: (name: string, value: string) => store.set(name, value),
+    });
+
+    setListenOnlyMode(true);
+    expect(getListenOnlyMode()).toBe(true);
+    setListenOnlyMode(false);
+    expect(getListenOnlyMode()).toBe(false);
   });
 });
 

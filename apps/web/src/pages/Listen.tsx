@@ -6,6 +6,7 @@ import {
   AudioLines,
   CalendarDays,
   Check,
+  Headphones,
   Loader2,
   Megaphone,
   Mic,
@@ -37,9 +38,11 @@ import {
   PICKUP_OPTIONS,
   getFocusMode,
   guestParticipants,
+  getListenOnlyMode,
   getPickupMode,
   getSessionLanguage,
   setFocusMode,
+  setListenOnlyMode,
   setPickupMode,
   setSessionLanguage,
   type FocusMode,
@@ -206,6 +209,7 @@ function Setup() {
   });
   const [focus, setFocus] = useState<FocusMode>(() => getFocusMode());
   const [pickup, setPickup] = useState<PickupMode>(() => getPickupMode());
+  const [listenOnly, setListenOnly] = useState(() => getListenOnlyMode());
   const [language, setLanguage] = useState<SessionLanguage>(() =>
     normalizeLanguage(getSessionLanguage(), getRegion()),
   );
@@ -239,7 +243,13 @@ function Setup() {
     setBusy(source);
     clearError();
     try {
-      await start({ kind, source, title: title.trim() || undefined, participants: people });
+      await start({
+        kind,
+        source,
+        title: title.trim() || undefined,
+        participants: people,
+        listenOnly: source === "tab" && listenOnly,
+      });
     } finally {
       setBusy(null);
     }
@@ -485,6 +495,42 @@ function Setup() {
                       : languageOptions.find((option) => option.value === language)?.hint}
                   </p>
                 </div>
+                <div className="sm:col-span-2 border-t border-line pt-3.5">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="flex items-center gap-1.5 text-[14px] font-medium text-ink">
+                        <Headphones className="h-4 w-4 text-accent" />
+                        Listen only
+                      </p>
+                      <p className="mt-1 text-[12.5px] leading-4 text-muted">
+                        For Zoom, Meet, or Teams calls you are not speaking in. JotBox records only the shared tab
+                        audio, so your microphone and the room are left out.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={listenOnly}
+                      aria-label="Listen only to the shared tab"
+                      onClick={() => {
+                        const next = !listenOnly;
+                        setListenOnly(next);
+                        setListenOnlyMode(next);
+                      }}
+                      className={clsx(
+                        "relative mt-0.5 h-6 w-11 flex-none rounded-full border transition-colors",
+                        listenOnly ? "border-accent bg-accent" : "border-line-strong bg-raised-2",
+                      )}
+                    >
+                      <span
+                        className={clsx(
+                          "absolute top-0.5 h-[18px] w-[18px] rounded-full bg-white shadow-sm transition-transform",
+                          listenOnly ? "translate-x-[1.35rem]" : "translate-x-0.5",
+                        )}
+                      />
+                    </button>
+                  </div>
+                </div>
               </div>
             </div>
 
@@ -550,6 +596,7 @@ function Studio() {
     elapsed,
     freeRemainingSec,
     captions,
+    listenOnly,
     setScratch,
     setParticipants,
     setTitle,
@@ -571,7 +618,14 @@ function Studio() {
   const [busy, setBusy] = useState(false);
   const [noticeOpen, setNoticeOpen] = useState(false);
 
-  const sourceLabel = source === "tab" ? "Tab + mic" : source === "upload" ? "Upload" : "Microphone";
+  const sourceLabel =
+    source === "tab"
+      ? listenOnly
+        ? "Tab audio only"
+        : "Tab + mic"
+      : source === "upload"
+        ? "Upload"
+        : "Microphone";
 
   const keepInsight = (text: string, owner?: string) => {
     const line = owner && owner !== "Unassigned" ? `- ${owner}: ${text}` : `- ${text}`;
