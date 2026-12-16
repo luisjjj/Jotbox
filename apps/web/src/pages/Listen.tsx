@@ -388,14 +388,14 @@ function Setup() {
                   setListenOnlyMode(next);
                 }}
                 className={clsx(
-                  "relative h-6 w-11 flex-none rounded-full border transition-colors",
+                  "relative h-6 w-11 flex-none cursor-pointer rounded-full border transition-colors",
                   listenOnly ? "border-accent bg-accent" : "border-line-strong bg-raised-2",
                 )}
               >
                 <span
                   className={clsx(
-                    "absolute top-0.5 h-[18px] w-[18px] rounded-full bg-white shadow-sm transition-transform",
-                    listenOnly ? "translate-x-[1.35rem]" : "translate-x-0.5",
+                    "absolute left-0.5 top-0.5 h-[18px] w-[18px] rounded-full shadow-sm transition-transform",
+                    listenOnly ? "translate-x-5 bg-accent-ink" : "translate-x-0 bg-white",
                   )}
                 />
               </button>
