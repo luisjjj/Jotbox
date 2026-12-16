@@ -367,6 +367,39 @@ function Setup() {
                 {uploading ? "Reading…" : "Upload audio"}
               </button>
             </div>
+            <div className="mt-2 flex items-center justify-between gap-3 rounded-xl border border-line bg-raised px-3 py-2.5 text-left">
+              <div className="flex min-w-0 items-start gap-2">
+                <Headphones className="mt-0.5 h-4 w-4 flex-none text-accent" />
+                <div className="min-w-0">
+                  <p className="text-[13.5px] font-medium text-ink">Listen only</p>
+                  <p className="mt-0.5 text-[12px] leading-4 text-muted">
+                    Mix nothing from your mic or room. Captures only the shared call or tab audio.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={listenOnly}
+                aria-label="Listen only to the shared tab"
+                onClick={() => {
+                  const next = !listenOnly;
+                  setListenOnly(next);
+                  setListenOnlyMode(next);
+                }}
+                className={clsx(
+                  "relative h-6 w-11 flex-none rounded-full border transition-colors",
+                  listenOnly ? "border-accent bg-accent" : "border-line-strong bg-raised-2",
+                )}
+              >
+                <span
+                  className={clsx(
+                    "absolute top-0.5 h-[18px] w-[18px] rounded-full bg-white shadow-sm transition-transform",
+                    listenOnly ? "translate-x-[1.35rem]" : "translate-x-0.5",
+                  )}
+                />
+              </button>
+            </div>
             <p className="mt-2 text-center text-[12.5px] leading-4 text-muted">
               {outOfTime
                 ? "This month's listening is used up. Your plan resets at the start of next month."
@@ -494,42 +527,6 @@ function Setup() {
                       ? "The Igbo reader is not connected on this server yet. Pick another language for now."
                       : languageOptions.find((option) => option.value === language)?.hint}
                   </p>
-                </div>
-                <div className="sm:col-span-2 border-t border-line pt-3.5">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <p className="flex items-center gap-1.5 text-[14px] font-medium text-ink">
-                        <Headphones className="h-4 w-4 text-accent" />
-                        Listen only
-                      </p>
-                      <p className="mt-1 text-[12.5px] leading-4 text-muted">
-                        For Zoom, Meet, or Teams calls you are not speaking in. JotBox records only the shared tab
-                        audio, so your microphone and the room are left out.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={listenOnly}
-                      aria-label="Listen only to the shared tab"
-                      onClick={() => {
-                        const next = !listenOnly;
-                        setListenOnly(next);
-                        setListenOnlyMode(next);
-                      }}
-                      className={clsx(
-                        "relative mt-0.5 h-6 w-11 flex-none rounded-full border transition-colors",
-                        listenOnly ? "border-accent bg-accent" : "border-line-strong bg-raised-2",
-                      )}
-                    >
-                      <span
-                        className={clsx(
-                          "absolute top-0.5 h-[18px] w-[18px] rounded-full bg-white shadow-sm transition-transform",
-                          listenOnly ? "translate-x-[1.35rem]" : "translate-x-0.5",
-                        )}
-                      />
-                    </button>
-                  </div>
                 </div>
               </div>
             </div>
