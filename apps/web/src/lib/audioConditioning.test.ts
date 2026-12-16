@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { conditioningProfile, shapeRoomAudio } from "./audioConditioning";
+import { conditioningProfile, shapeRoomAudio, shouldConditionMic } from "./audioConditioning";
 
 function param(value = 0) {
   return { value };
@@ -53,6 +53,13 @@ function fakeGain() {
 }
 
 describe("audio conditioning", () => {
+  it("records Bluetooth call-rate microphones raw", () => {
+    expect(shouldConditionMic(16000)).toBe(false);
+    expect(shouldConditionMic(24000)).toBe(false);
+    expect(shouldConditionMic(48000)).toBe(true);
+    expect(shouldConditionMic(undefined)).toBe(true);
+  });
+
   it("lifts far voices harder than balanced pickup", () => {
     const balanced = conditioningProfile("balanced");
     const far = conditioningProfile("far");

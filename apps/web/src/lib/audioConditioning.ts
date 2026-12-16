@@ -55,6 +55,13 @@ export function shapeRoomAudio(input: AudioNode, context: AudioContext, mode: Pi
   return makeup;
 }
 
+// AirPods and other Bluetooth headsets drop to a 16 or 24 kHz call profile.
+// Routing that through a Web Audio graph can silence the recording, so
+// narrowband microphones are recorded raw.
+export function shouldConditionMic(sampleRate?: number) {
+  return !sampleRate || sampleRate >= 44100;
+}
+
 export function conditionStream(stream: MediaStream, context: AudioContext, mode: PickupMode): MediaStream {
   const source = context.createMediaStreamSource(stream);
   const destination = context.createMediaStreamDestination();

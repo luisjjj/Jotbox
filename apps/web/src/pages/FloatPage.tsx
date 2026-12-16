@@ -81,7 +81,7 @@ const WAYS = [
   {
     Icon: MonitorUp,
     title: "On a call",
-    body: "Share the Meet, Zoom, or Teams tab and include its audio. Your own microphone is mixed in.",
+    body: "Share the Meet, Zoom, or Teams tab and include its audio. Your own microphone is mixed in, or turn on Listen only to leave your room out.",
   },
   {
     Icon: Layers,
